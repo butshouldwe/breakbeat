@@ -15,8 +15,8 @@ by step.
   broken rule or promise.
 - Each run can also be read as text, with the checker's own line.
 
-Breakbeat 0.1.0 is tested on Blood v0.0.22, and on no other version. Blood is pre-alpha, so a later
-release can break this package.
+Breakbeat 0.1.0 is tested on Blood v0.0.23, and CI runs the same checks on the newest release each day.
+Blood is pre-alpha, so a later release can break this package.
 Breakbeat uses only the standard library and `verify`.
 
 Breakbeat is maintained, and it is pre-1.0, so a new version can change how you call it.
@@ -25,21 +25,20 @@ Breakbeat is maintained, and it is pre-1.0, so a new version can change how you 
 ## Your first page
 
 This example starts with an empty folder and ends with a page. Two buyers look at the last free
-seat, and both pay for it. You need [Blood](https://github.com/anomalyco/blood) v0.0.22, Git, and
-Clang 16 or newer.
+seat, and both pay for it. You need the newest [Blood](https://github.com/anomalyco/blood), Git, and
+Clang 16 or newer. `blood --version` shows the version that you have, and `blood update` gets the newest
+one.
 
 **1. Make a package, and add Breakbeat.**
 
 ```sh
 blood new last_seat
 cd last_seat
-blood toolchain use 0.0.22
 blood pkg add github:butshouldwe/breakbeat@v0.1.0 --path breakbeat
 blood pkg add verify
 ```
 
-`blood toolchain use 0.0.22` pins that version of Blood for this package. It works only in the folder of
-a package. The first `blood pkg add` can take some minutes, because it gets Blood's package repository.
+The first `blood pkg add` can take some minutes, because it gets Blood's package repository.
 
 **2. Paste this model** over everything in `main.blood`:
 
@@ -104,15 +103,27 @@ impl verify.Model<State, Action> for Shop {
     }
 }
 
-pub fn main() needs { std.sys.Fs } fails { breakbeat.NotPlayable, std.sys.IoError } {
-    // `record` checks a design, and keeps the answer together with the design.
-    let bad = breakbeat.record(verify.spec<Shop, State, Action>(Shop { check_on_pay: false }), .{ name: "tickets" })?
-    let fix = breakbeat.record(verify.spec<Shop, State, Action>(Shop { check_on_pay: true }), .{ name: "tickets" })?
-    let p = breakbeat.page("The last seat", "Two buyers, one seat left. The rule: the seat is never sold twice.")
-    // `on_fix` plays the failing steps on the second design too.
-    p.add("Pay without a second look", "Each buyer looks first and pays later.", bad.on_fix("Check again on payment", fix)?)
-    p.add("Check again on payment", "A payment goes through only while the seat is free.", fix)
-    std.sys.write_text("last_seat.html", p.html())?
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        // `record` checks a design, and keeps the answer together with the design.
+        let bad = breakbeat.record(verify.spec<Shop, State, Action>(Shop { check_on_pay: false }), .{ name: "tickets" })?
+        let fix = breakbeat.record(verify.spec<Shop, State, Action>(Shop { check_on_pay: true }), .{ name: "tickets" })?
+        let p = breakbeat.page("The last seat", "Two buyers, one seat left. The rule: the seat is never sold twice.")
+        // `on_fix` plays the failing steps on the second design too.
+        p.add("Pay without a second look", "Each buyer looks first and pays later.", bad.on_fix("Check again on payment", fix)?)
+        p.add("Check again on payment", "A payment goes through only while the seat is free.", fix)
+        std.sys.write_text("last_seat.html", p.html())?
+        0
+    } catch {
+        breakbeat.NotPlayable { kind, why } => {
+            std.sys.Stdio.eprintln("no page: ${kind}: ${why}")
+            1
+        },
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("cannot write ${path}")
+            1
+        },
+    }
 }
 ```
 
@@ -132,11 +143,11 @@ in an empty folder, and fails if the page differs from the one in this repositor
 
 No model yet? Start with [Your first page](#your-first-page). If you have a model:
 
-1. In the folder of your package, run these commands. The first one pins Blood v0.0.22 for the
-   package. Skip the last one if the package already has `verify`, in `deps` or in `test_deps`.
+1. Get the newest Blood: `blood --version` shows the version that you have, and `blood update` gets the
+   newest one. Then run these commands in the folder of your package. Skip the last one if the package
+   already has `verify`, in `deps` or in `test_deps`.
 
    ```sh
-   blood toolchain use 0.0.22
    blood pkg add github:butshouldwe/breakbeat@v0.1.0 --path breakbeat
    blood pkg add verify
    ```
@@ -204,12 +215,24 @@ priv fn run_of(fixed: bool) -> breakbeat.Run<LeakModel, LeakState, LeakAct> fail
     breakbeat.record_promise(verify.spec<LeakModel, LeakState, LeakAct>(LeakModel { fixed }), .{ name: PROMISE })?
 }
 
-pub fn main() needs { std.sys.Fs } fails { breakbeat.NotPlayable, std.sys.IoError } {
-    let fix = run_of(true)?
-    let p = breakbeat.page("A container that never closes", "A service opens and closes containers. The promise: it always comes back to zero held containers. After \"rot\", the handle that closes the container no longer works.")
-    p.add("Need a live handle", "Once the handle fails, the only choice is to idle forever.", run_of(false)?.on_fix("Allow close anyway", fix)?)
-    p.add("Allow close anyway", "Close stays possible after rot, and an action that stays possible must run in the end.", fix)
-    std.sys.write_text("leak.html", p.html())?
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let fix = run_of(true)?
+        let p = breakbeat.page("A container that never closes", "A service opens and closes containers. The promise: it always comes back to zero held containers. After \"rot\", the handle that closes the container no longer works.")
+        p.add("Need a live handle", "Once the handle fails, the only choice is to idle forever.", run_of(false)?.on_fix("Allow close anyway", fix)?)
+        p.add("Allow close anyway", "Close stays possible after rot, and an action that stays possible must run in the end.", fix)
+        std.sys.write_text("leak.html", p.html())?
+        0
+    } catch {
+        breakbeat.NotPlayable { kind, why } => {
+            std.sys.Stdio.eprintln("no page: ${kind}: ${why}")
+            1
+        },
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("cannot write ${path}")
+            1
+        },
+    }
 }
 ```
 
@@ -263,7 +286,7 @@ and the page does not know how many. `verify` cannot prove a promise on a folded
 A new copy of this repository needs `verify` first. That can take some minutes:
 
 ```sh
-blood pkg fetch
+blood pkg update
 sh build.sh
 ```
 

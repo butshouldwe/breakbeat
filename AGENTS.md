@@ -18,14 +18,14 @@ does not repeat them.
 - `docs/`: the front page, `index.html`, and the four pages that `build.sh` writes.
 - `checks/`: the scripts that compare the README and the front page with the code, and the browser
   checks.
-- `workspace.blood` pins the version of Blood. `package.lock` pins `verify`.
+- `workspace.blood` lists the packages, and pins no version of Blood. `package.lock` pins `verify`.
 
 ## Commands
 
 CI runs these three, in this order:
 
 ```sh
-blood pkg fetch
+blood pkg update
 sh build.sh
 sh checks/readme.sh
 ```
@@ -48,8 +48,8 @@ While you work, `blood check` and `blood test --all-reaching` are faster than th
 - **Writing Blood from memory.** The language is new and changes often. `blood guide` prints the guide for
   the version that you have, `blood guide std` the standard library, and `blood guide testing` a part on
   `verify`.
-- **Moving to another version of Blood on the way.** The version is in CI, the README, the front page and
-  the checks too. A move is a pull request of its own.
+- **Moving to another version of Blood on the way.** `blood pkg update` can change `package.lock`. The
+  tested version is in the README, the front page and the changelog too. A move is a pull request of its own.
 - **Claiming a check that did not run.** If you have no browsers for `checks/pages.py` or
   `checks/front.py`, write that in the pull request.
 

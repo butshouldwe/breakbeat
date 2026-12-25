@@ -246,26 +246,37 @@ footer.wrap { padding-top: 40px; padding-bottom: 48px; color: var(--soft); }
 <span>    }</span>
 <span>}</span>
 </pre></details>
-<p><strong>You have a model in Blood?</strong> Follow these steps. You need <a href="https://github.com/anomalyco/blood">Blood</a> v0.0.22, Git, and Clang 16 or newer.</p>
+<p><strong>You have a model in Blood?</strong> Follow these steps. You need the newest <a href="https://github.com/anomalyco/blood">Blood</a>, Git, and Clang 16 or newer. <code>blood --version</code> shows the version that you have, and <code>blood update</code> gets the newest one.</p>
 <ol class="steps">
-<li>In the folder of your package, run these commands. The first one pins Blood v0.0.22 for the package. Skip the last one if the package already has <code>verify</code>, which is Blood's checker.
-<pre data-readme="## Add it to a model that you have"><span>blood toolchain use 0.0.22</span>
-<span>blood pkg add github:butshouldwe/breakbeat@v0.1.0 <span class="whole">--path breakbeat</span></span>
+<li>In the folder of your package, run these commands. Skip the last one if the package already has <code>verify</code>, which is Blood's checker.
+<pre data-readme="## Add it to a model that you have"><span>blood pkg add github:butshouldwe/breakbeat@v0.1.0 <span class="whole">--path breakbeat</span></span>
 <span>blood pkg add verify</span>
 </pre></li>
-<li>Add <code>breakbeat.Parts</code> to the <code>@derive(...)</code> line of your state, and of each type inside it. Each field becomes a row on the page.</li>
+<li>Add <code>breakbeat.Parts</code> to the <code>@derive(...)</code> line of your state, and of each type inside it. Each field becomes a row on the page. The type of your actions needs <code>Eq</code>.</li>
 <li>Implement <code>verify.Named</code> for the model, if it does not have it. It names the steps.</li>
-<li>Write a <code>main</code>. For each design, it calls <code>record</code>, which runs the checker and keeps the answer: a run that breaks the rule, or a proof that the design holds. Then it puts the designs on one page and writes the file.
+<li>Write a <code>main</code>. For each design, it calls <code>record</code>, which runs the checker and keeps the answer: a run that breaks the rule, or the result that the checker tried the whole design and found no broken rule. Then it puts the designs on one page and writes the file.
 <details><summary>Show the <code>main</code> of The last seat</summary>
-<pre data-excerpt><span>pub fn main() needs { std.sys.Fs } fails { breakbeat.NotPlayable, std.sys.IoError } {</span>
-<span>    // `record` checks a design, and keeps the answer together with the design.</span>
-<span>    let bad = breakbeat.record(verify.spec&lt;Shop, State, Action&gt;(Shop { check_on_pay: false }), .{ name: "tickets" })?</span>
-<span>    let fix = breakbeat.record(verify.spec&lt;Shop, State, Action&gt;(Shop { check_on_pay: true }), .{ name: "tickets" })?</span>
-<span>    let p = breakbeat.page("The last seat", "Two buyers, one seat left. The rule: the seat is never sold twice.")</span>
-<span>    // `on_fix` plays the failing steps on the second design too.</span>
-<span>    p.add("Pay without a second look", "Each buyer looks first and pays later.", bad.on_fix("Check again on payment", fix)?)</span>
-<span>    p.add("Check again on payment", "A payment goes through only while the seat is free.", fix)</span>
-<span>    std.sys.write_text("last_seat.html", p.html())?</span>
+<pre data-excerpt><span>pub fn main() -&gt; u8 needs { std.sys.Fs, std.sys.Stdio } {</span>
+<span>    try {</span>
+<span>        // `record` checks a design, and keeps the answer together with the design.</span>
+<span>        let bad = breakbeat.record(verify.spec&lt;Shop, State, Action&gt;(Shop { check_on_pay: false }), .{ name: "tickets" })?</span>
+<span>        let fix = breakbeat.record(verify.spec&lt;Shop, State, Action&gt;(Shop { check_on_pay: true }), .{ name: "tickets" })?</span>
+<span>        let p = breakbeat.page("The last seat", "Two buyers, one seat left. The rule: the seat is never sold twice.")</span>
+<span>        // `on_fix` plays the failing steps on the second design too.</span>
+<span>        p.add("Pay without a second look", "Each buyer looks first and pays later.", bad.on_fix("Check again on payment", fix)?)</span>
+<span>        p.add("Check again on payment", "A payment goes through only while the seat is free.", fix)</span>
+<span>        std.sys.write_text("last_seat.html", p.html())?</span>
+<span>        0</span>
+<span>    } catch {</span>
+<span>        breakbeat.NotPlayable { kind, why } =&gt; {</span>
+<span>            std.sys.Stdio.eprintln("no page: ${kind}: ${why}")</span>
+<span>            1</span>
+<span>        },</span>
+<span>        std.sys.IoError { path, .. } =&gt; {</span>
+<span>            std.sys.Stdio.eprintln("cannot write ${path}")</span>
+<span>            1</span>
+<span>        },</span>
+<span>    }</span>
 <span>}</span>
 </pre></details></li>
 <li>Run it in the same folder.
@@ -279,7 +290,7 @@ footer.wrap { padding-top: 40px; padding-bottom: 48px; color: var(--soft); }
 <h2 id="know">Before you rely on it</h2>
 <ul class="body facts">
 <li>Breakbeat plays what the checker found in a model. It does not check your real code.</li>
-<li>Breakbeat 0.1.0 is tested on Blood v0.0.22, and on no other version.</li>
+<li>Breakbeat 0.1.0 is tested on Blood v0.0.23, and CI runs the same checks on the newest release each day.</li>
 <li>Blood is pre-alpha, so a later release can break Breakbeat.</li>
 <li>Breakbeat is not part of the Blood project.</li>
 </ul>

@@ -5,7 +5,8 @@ Each release has the tag `v<version>`, and its release on GitHub gives the date.
 
 ## 0.1.0
 
-The first release. It is tested on Blood v0.0.22, and on no other version.
+The first release. It is tested on Blood v0.0.23, and CI runs the same checks on the newest release
+each day.
 
 - `record` checks a model with Blood's `verify` package and keeps the answer: a run that breaks a rule, a
   state with no way out, or a proof with the number of states checked.

@@ -2,6 +2,7 @@
 # Runs the commands of "Your first page" in README.md in an empty folder, and fails if the page
 # differs from the one in this repository. The commands stay as they are, except for the address:
 # it becomes a local copy of the current commit. Changes that are not committed are not tested.
+# Then it takes the starting state out of the model, and fails if `blood run` does not say why there is no page.
 set -eu
 cd "$(dirname "$0")/.."
 PAGE="$PWD/docs/last_seat.html"
@@ -37,3 +38,14 @@ found=$(find "$work/empty" -name last_seat.html)
 [ -n "$found" ] || fail "the commands in README.md wrote no last_seat.html"
 cmp "$found" "$PAGE" || fail "the page from README.md differs from $PAGE"
 echo "README.md: the commands work in an empty folder, and the page is the same"
+
+# A reader's own model can be wrong, and then the `main` of the README must say why.
+model=$(dirname "$found")
+grep -v '^ *out\.push(State {' "$work/main.blood" > "$model/main.blood" || true
+[ $(($(wc -l < "$work/main.blood") - $(wc -l < "$model/main.blood"))) -eq 1 ] || fail "the model in README.md must have one line that pushes its starting state"
+code=0
+(cd "$model" && blood run) > "$work/said" 2>&1 || code=$?
+cat "$work/said"
+[ "$code" -eq 1 ] || fail "without a starting state, blood run must exit with 1, and it exits with $code"
+grep -qF 'InitNone: the model has no starting state' "$work/said" || fail "without a starting state, blood run must print InitNone and the reason"
+echo "README.md: a model with no starting state gets the reason"

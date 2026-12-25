@@ -3,7 +3,7 @@
 #   - each <pre data-readme="LINE"> is the whole code block that follows LINE in README.md;
 #   - the two <pre data-excerpt>, the model and the main, are together the whole of last_seat/main.blood;
 #   - each other <code> is in README.md, and the colours are those of breakbeat/theme.blood;
-#   - the version is the version of the package.
+#   - the version is the version of the package, and the tested version of Blood is the one in README.md.
 # It needs only a shell and awk.
 set -eu
 cd "$(dirname "$0")/.."
@@ -55,5 +55,9 @@ awk '/^"##/ { exit } on { print } /r##"/ { on = 1 }' breakbeat/theme.blood > "$w
 within "$work/theme" "$PAGE" || fail "the colours and fonts in $PAGE differ from breakbeat/theme.blood"
 
 version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' breakbeat/package.blood)
-grep -qF "Breakbeat $version is tested on Blood v0.0.22" "$PAGE" || fail "$PAGE must name version $version"
-echo "$PAGE: the commands, the code, the colours and the version are the same"
+tested() { grep -o "Breakbeat [^ ]* is tested on Blood v[0-9.]*[0-9]" "$1" || fail "$1 does not say which version of Blood is tested"; }
+page=$(tested "$PAGE")
+readme=$(tested README.md)
+[ "$page" = "$readme" ] || fail "$PAGE says \"$page\", and README.md says \"$readme\""
+case $page in "Breakbeat $version is "*) ;; *) fail "$PAGE and README.md must name version $version" ;; esac
+echo "$PAGE: the commands, the code, the colours and the versions are the same"

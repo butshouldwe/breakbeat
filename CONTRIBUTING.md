@@ -9,13 +9,17 @@ it to one concern. A maintainer reviews and merges it.
 
 ## Before you open a pull request
 
-You need Blood v0.0.22, Git, and Clang 16 or newer. Commit your change, then run the same checks as CI:
+You need the newest Blood, Git, and Clang 16 or newer. `blood --version` shows the version that you have,
+and `blood update` gets the newest one. Commit your change, then run the same checks as CI:
 
 ```sh
-blood pkg fetch
+blood pkg update
 sh build.sh
 sh checks/readme.sh
 ```
+
+`blood pkg update` changes `package.lock` when Blood is newer than the lock. Leave that file out of a
+change about something else.
 
 `build.sh` writes the pages in `docs/`. When they change, commit them too. CI fails if a page in `docs/`
 differs from the page that it builds.

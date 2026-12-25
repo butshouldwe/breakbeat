@@ -1,4 +1,3 @@
 Workspace {
-    toolchain: "0.0.22"
     members: ["breakbeat", "last_seat", "examples/airlock", "examples/two_workers", "examples/leak"]
 }

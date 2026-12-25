@@ -58,13 +58,25 @@ impl verify.Model<State, Action> for Shop {
     }
 }
 
-pub fn main() needs { std.sys.Fs } fails { breakbeat.NotPlayable, std.sys.IoError } {
-    // `record` checks a design, and keeps the answer together with the design.
-    let bad = breakbeat.record(verify.spec<Shop, State, Action>(Shop { check_on_pay: false }), .{ name: "tickets" })?
-    let fix = breakbeat.record(verify.spec<Shop, State, Action>(Shop { check_on_pay: true }), .{ name: "tickets" })?
-    let p = breakbeat.page("The last seat", "Two buyers, one seat left. The rule: the seat is never sold twice.")
-    // `on_fix` plays the failing steps on the second design too.
-    p.add("Pay without a second look", "Each buyer looks first and pays later.", bad.on_fix("Check again on payment", fix)?)
-    p.add("Check again on payment", "A payment goes through only while the seat is free.", fix)
-    std.sys.write_text("last_seat.html", p.html())?
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        // `record` checks a design, and keeps the answer together with the design.
+        let bad = breakbeat.record(verify.spec<Shop, State, Action>(Shop { check_on_pay: false }), .{ name: "tickets" })?
+        let fix = breakbeat.record(verify.spec<Shop, State, Action>(Shop { check_on_pay: true }), .{ name: "tickets" })?
+        let p = breakbeat.page("The last seat", "Two buyers, one seat left. The rule: the seat is never sold twice.")
+        // `on_fix` plays the failing steps on the second design too.
+        p.add("Pay without a second look", "Each buyer looks first and pays later.", bad.on_fix("Check again on payment", fix)?)
+        p.add("Check again on payment", "A payment goes through only while the seat is free.", fix)
+        std.sys.write_text("last_seat.html", p.html())?
+        0
+    } catch {
+        breakbeat.NotPlayable { kind, why } => {
+            std.sys.Stdio.eprintln("no page: ${kind}: ${why}")
+            1
+        },
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("cannot write ${path}")
+            1
+        },
+    }
 }
