@@ -1,0 +1,28 @@
+namespace two_workers
+
+test "each check off turns Holds into Broken, and the fix refuses a step of that run" {
+    let whole = run_of(Checks {})?
+    assert whole.verdict is .Holds { .. }
+    let broken: [Checks; 3] = [
+        Checks { claim_in_one_step: false },
+        Checks { wait_for_stop: false },
+        Checks { write_if_unchanged: false },
+    ]
+    for c in broken {
+        let run = run_of(c)?.on_fix_told(FIX, whole)?
+        let .Broken { rule, ending, .. } = run.verdict else { assert false }
+        assert rule == "job: both workers run it at once"
+        assert ending == breakbeat.Ending.Rule
+        let last = run.track.steps.len() - 1
+        assert run.track.names[0] == "worker_1" && run.track.names[1] == "worker_2"
+        assert run.track.steps[last].values[0] == .Some("Running")
+        assert run.track.steps[last].values[1] == .Some("Running")
+        let .Some(fix) = run.fix else { assert false }
+        let refused: u64 = 0
+        for s in fix.track.steps {
+            assert s.broken.len() == 0
+            if s.refused { refused += 1 }
+        }
+        assert refused > 0
+    }
+}

@@ -1,0 +1,208 @@
+/// The parts of a state: what a page shows as rows. `@derive(breakbeat.Parts)` on a state and
+/// on the types inside it is all that a model adds. A type that needs its own wording can
+/// implement the one function by hand and return `Cell.Text`.
+///
+/// For the types that have `Parts` here, and the types that derive it, two values read the same only when
+/// they are equal. A `Parts` written by hand can hide a difference.
+namespace breakbeat
+
+/// One value, taken apart as far as its type goes.
+@derive(Eq)
+pub enum Cell {
+    /// A value that is shown whole: a number, a text, the name of a case. Inside a larger value it has
+    /// quotes when it is empty or holds a character of the layout, such as a comma or a bracket.
+    Text(str),
+    /// A value that is laid out already, such as `Since(3)`. It stays as it is inside a larger value.
+    Shown(str),
+    /// Named parts: the fields of a struct, the entries of a map.
+    Fields(Vec<NamedCell>),
+    /// Numbered parts: an array, a tuple, a `Vec`.
+    Items(Vec<Cell>),
+}
+
+/// One named part.
+@derive(Eq)
+pub struct NamedCell {
+    pub name: str,
+    pub cell: Cell,
+}
+
+/// Turns a value into its parts. Derive it, or write the one function by hand.
+@deriver(
+    breakbeat.derive_parts,
+    uses: [
+        breakbeat.named_cell,
+        breakbeat.fields_cell,
+        breakbeat.case_cell,
+    ],
+)
+pub trait Parts {
+    fn cell(x: Self) -> Cell from {};
+}
+
+/// Called by derived code: one named part.
+pub fn named_cell(name: str, move cell: Cell) -> NamedCell {
+    NamedCell { name: name.clone(), cell }
+}
+
+/// Called by derived code: a struct.
+pub fn fields_cell(move fields: Vec<NamedCell>) -> Cell {
+    Cell.Fields(fields)
+}
+
+/// Called by derived code: one case of an enum, as `Name`, `Name(3)` or `Name(at 3, by 1)`.
+pub fn case_cell(name: str, positional: bool, payload: Vec<NamedCell>) -> Cell {
+    if payload.len() == 0 { return Cell.Text(name.clone()) }
+    let inner: Vec<str> = []
+    for p in payload {
+        let text = p.cell.inside()
+        inner.push(if positional || payload.len() == 1 { text } else { "${p.name} ${text}" })
+    }
+    Cell.Shown("${name}(${std.text.join(inner, ", ")})")
+}
+
+/// The whole value on one line.
+pub fn Cell.text(c: Cell) -> str {
+    match c {
+        .Text(s) => s.clone(),
+        .Shown(s) => s.clone(),
+        .Fields(fields) => {
+            let out: Vec<str> = []
+            for f in fields { out.push("${f.name}: ${f.cell.inside()}") }
+            "{${std.text.join(out, ", ")}}"
+        },
+        .Items(items) => {
+            let out: Vec<str> = []
+            for i in items { out.push(i.inside()) }
+            "[${std.text.join(out, ", ")}]"
+        },
+    }
+}
+
+priv const LAYOUT: [str; 11] = [",", ":", "[", "]", "{", "}", "(", ")", "\"", "\\", "\n"]
+
+/// The value as a part of a larger one. A text cannot look like the layout around it.
+priv fn Cell.inside(c: Cell) -> str {
+    let .Text(s) = c else { return c.text() }
+    if s == "" { return quote_text(s) }
+    for mark in LAYOUT {
+        if s.contains(mark) { return quote_text(s) }
+    }
+    s.clone()
+}
+
+/// The value as the name of a map entry. A dot stands between the names of a row, so a text with a dot
+/// has quotes too.
+priv fn Cell.key(c: Cell) -> str {
+    if c is .Text(s) && s.contains(".") { quote_text(s) } else { c.inside() }
+}
+
+priv fn quote_text(s: str) -> str {
+    "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}\""
+}
+
+/// Whether `s` is a whole number, written the way a number prints.
+priv fn is_number(s: str) -> bool {
+    let from: u64 = if s.starts_with("-") { 1 } else { 0 }
+    if s.len() == from || (s.byte(from) == 48u8 && s != "0") { return false }
+    for i in from..s.len() {
+        if s.byte(i) < 48u8 || s.byte(i) > 57u8 { return false }
+    }
+    true
+}
+
+/// Numbers by size, then the other texts.
+priv fn text_order(a: str, b: str) -> std.Ordering {
+    let x = is_number(a)
+    let y = is_number(b)
+    if x != y { return if x { .Less } else { .Greater } }
+    if !x { return std.Ord.cmp(a, b) }
+    let below = a.starts_with("-")
+    if below != b.starts_with("-") { return if below { .Less } else { .Greater } }
+    // Without a leading zero, the longer number is the one farther from zero.
+    let size: std.Ordering = if a.len() == b.len() { std.Ord.cmp(a, b) } else { std.Ord.cmp(a.len(), b.len()) }
+    if below { size.reverse() } else { size }
+}
+
+/// Puts the entries of a map, or the items of a set, in an order that comes from the values alone. The
+/// table under both keeps an order of its own, which equal ones need not share.
+priv fn sort_entries(mut entries: Vec<NamedCell>) {
+    entries.sort_by { a, b =>
+        let by_name = text_order(a.name, b.name)
+        if by_name is .Equal { text_order(a.cell.inside(), b.cell.inside()) } else { by_name }
+    }
+}
+
+impl Parts for bool { fn cell(x: Self) -> Cell { Cell.Text("$x") } }
+impl Parts for u8 { fn cell(x: Self) -> Cell { Cell.Text("$x") } }
+impl Parts for u16 { fn cell(x: Self) -> Cell { Cell.Text("$x") } }
+impl Parts for u32 { fn cell(x: Self) -> Cell { Cell.Text("$x") } }
+impl Parts for u64 { fn cell(x: Self) -> Cell { Cell.Text("$x") } }
+impl Parts for i8 { fn cell(x: Self) -> Cell { Cell.Text("$x") } }
+impl Parts for i16 { fn cell(x: Self) -> Cell { Cell.Text("$x") } }
+impl Parts for i32 { fn cell(x: Self) -> Cell { Cell.Text("$x") } }
+impl Parts for i64 { fn cell(x: Self) -> Cell { Cell.Text("$x") } }
+impl Parts for str { fn cell(x: Self) -> Cell { Cell.Text(x.clone()) } }
+impl Parts for () { fn cell(_x: Self) -> Cell { Cell.Shown("()") } }
+
+impl<T: Parts> Parts for Option<T> {
+    fn cell(x: Self) -> Cell {
+        let .Some(v) = x else { return Cell.Text("None") }
+        let inner: Cell = Parts.cell(v)
+        // `Some` shows only where the value alone would read like another optional one.
+        let text = inner.text()
+        if text == "None" || text.starts_with("Some(") { Cell.Shown("Some(${inner.inside()})") } else { inner }
+    }
+}
+
+impl<T: Parts + std.Clone> Parts for Box<T> {
+    fn cell(x: Self) -> Cell { Parts.cell(x.get()) }
+}
+
+/// The parts of every item in order.
+priv fn items_cell<T: Parts>(xs: [T]) -> Cell {
+    let out: Vec<Cell> = []
+    for x in xs { out.push(Parts.cell(x)) }
+    Cell.Items(out)
+}
+
+impl<T: Parts> Parts for Vec<T> { fn cell(x: Self) -> Cell { items_cell(x) } }
+impl<T: Parts> Parts for Set<T> {
+    fn cell(x: Self) -> Cell {
+        let items: Vec<NamedCell> = []
+        for i in x.items_view() {
+            let item = Parts.cell(i)
+            items.push(NamedCell { name: item.inside(), cell: item })
+        }
+        sort_entries(mut items)
+        let out: Vec<Cell> = []
+        for i in items { out.push(i.cell.clone()) }
+        Cell.Items(out)
+    }
+}
+impl<T: Parts> Parts for [T; 1] { fn cell(x: Self) -> Cell { items_cell(x) } }
+impl<T: Parts> Parts for [T; 2] { fn cell(x: Self) -> Cell { items_cell(x) } }
+impl<T: Parts> Parts for [T; 3] { fn cell(x: Self) -> Cell { items_cell(x) } }
+impl<T: Parts> Parts for [T; 4] { fn cell(x: Self) -> Cell { items_cell(x) } }
+impl<T: Parts> Parts for [T; 5] { fn cell(x: Self) -> Cell { items_cell(x) } }
+impl<T: Parts> Parts for [T; 6] { fn cell(x: Self) -> Cell { items_cell(x) } }
+impl<T: Parts> Parts for [T; 7] { fn cell(x: Self) -> Cell { items_cell(x) } }
+impl<T: Parts> Parts for [T; 8] { fn cell(x: Self) -> Cell { items_cell(x) } }
+impl<T: Parts> Parts for [T; 16] { fn cell(x: Self) -> Cell { items_cell(x) } }
+
+impl<A: Parts, B: Parts> Parts for (A, B) {
+    fn cell(x: Self) -> Cell { Cell.Items([Parts.cell(x.0), Parts.cell(x.1)]) }
+}
+
+impl<A: Parts, B: Parts, C: Parts> Parts for (A, B, C) {
+    fn cell(x: Self) -> Cell { Cell.Items([Parts.cell(x.0), Parts.cell(x.1), Parts.cell(x.2)]) }
+}
+
+impl<K: Parts, V: Parts> Parts for Map<K, V> {
+    fn cell(x: Self) -> Cell {
+        let out: Vec<NamedCell> = []
+        x.for_each { k, v => out.push(NamedCell { name: Parts.cell(k).key(), cell: Parts.cell(v) }) }
+        sort_entries(mut out)
+        Cell.Fields(out)
+    }
+}

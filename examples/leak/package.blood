@@ -1,0 +1,8 @@
+Package {
+    name: "leak"
+    entry: "leak.main"
+    deps: [
+        Dep { name: "verify", source: .Blood }
+        Dep { name: "breakbeat", source: .Path { path: "../../breakbeat" } }
+    ]
+}

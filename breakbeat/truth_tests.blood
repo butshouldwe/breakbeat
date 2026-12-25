@@ -1,0 +1,595 @@
+/// What a page may say about a model that someone else wrote: only steps that the design offers, every
+/// change of a value, and no start or proof that the checker did not give.
+namespace breakbeat
+
+/// The words about the second design, as the page shows them.
+priv fn words_of<M, S, A>(run: Run<M, S, A>) -> FixData {
+    let p = page("t", "")
+    p.add("the failing design", "", run)
+    let .Some(f) = p.data.designs[0].fix else { assert false }
+    f.clone()
+}
+
+// Only steps that the design offers.
+
+/// `step` allows `go` in every state. Only `actions` knows which states offer it: those in `open`.
+struct Gated { starts: Vec<u64>, open: Vec<u64> }
+
+impl verify.Named<Tick> for Gated { fn action_name(_m: Self, _a: Tick) -> str { "go" } }
+
+impl verify.Model<N, Tick> for Gated {
+    fn init(m: Self, mut out: Vec<N>) { for n in m.starts { out.push(N { n }) } }
+    fn actions(m: Self, s: N, mut out: Vec<Tick>) { if m.open.contains(s.n) { out.push(Tick.Add) } }
+    fn step(_m: Self, _s: N, _a: Tick) -> Option<N> { .Some(N { n: 1 }) }
+    fn check(_m: Self, s: N, mut broken: Vec<verify.FailureId>) {
+        if s.n == 1 { broken.push(verify.FailureId.invariant("state", verify.FailureKind.Custom("must stay zero"))) }
+    }
+}
+
+priv fn gated(move starts: Vec<u64>, move open: Vec<u64>) -> Run<Gated, N, Tick> fails { NotPlayable } {
+    record(verify.spec<Gated, N, Tick>(Gated { starts, open }), .{ name: "gated" })?
+}
+
+test "a step that the second design does not offer is refused, also when its step function allows it" {
+    let run = gated([0], [0])?.on_fix("closed", gated([0], [])?)?
+    let .Some(fix) = run.fix else { assert false }
+    assert fix.track.steps[1].refused
+    assert value(fix.track, 1, 0) == "0"
+    assert fix.next.len() == 0
+    let f = words_of(run)
+    assert f.tone == "good"
+    assert f.result == "step 1 refused, no rule broken"
+}
+
+test "the run starts from the starting state that offers the failing step" {
+    let run = gated([0, 5], [5])?
+    assert value(run.track, 0, 0) == "5"
+    assert run.track.steps[0].sentence == "The run starts here, from starting state 2 of 2."
+}
+
+/// Goes 0 -> 1 -> 2 -> 0. `actions` may leave out `next` in state 1, and offers `leave` there instead.
+@derive(Copy)
+struct Lap { shut: bool }
+
+impl verify.Named<Move> for Lap {
+    fn action_name(_m: Self, a: Move) -> str { if a == Move.Around { "next" } else { "leave" } }
+}
+
+impl verify.Model<N, Move> for Lap {
+    fn init(_m: Self, mut out: Vec<N>) { out.push(N { n: 0 }) }
+    fn actions(m: Self, s: N, mut out: Vec<Move>) {
+        if s.n == 99 { return }
+        out.push(if m.shut && s.n == 1 { Move.Leave } else { Move.Around })
+    }
+    fn step(_m: Self, s: N, a: Move) -> Option<N> {
+        if a == Move.Leave { .Some(N { n: 99 }) } else { .Some(N { n: (s.n + 1) % 3 }) }
+    }
+}
+
+impl verify.Temporal<N, Move, Goal, NoLaw> for Lap {
+    fn holds(_m: Self, _p: Goal, s: N) -> bool { s.n == 99 }
+    fn properties(_m: Self, mut props: Vec<verify.Property<Goal>>, mut _fair: Vec<verify.Fairness<NoLaw>>) { props.push(verify.Property.Eventually { pred: Goal.Done }) }
+}
+
+test "in a loop, what the second design allows belongs to the state where it really is" {
+    let bad = record_promise(verify.spec<Lap, N, Move>(Lap { shut: false }), .{ name: "lap" })?
+    let run = bad.on_fix("shut", record_promise(verify.spec<Lap, N, Move>(Lap { shut: true }), .{ name: "lap" })?)?
+    assert run.verdict is .Broken { ending: .Loop { from: 0 }, .. }
+    let .Some(fix) = run.fix else { assert false }
+    let at: Vec<str> = []
+    for i in 0..fix.track.steps.len() { at.push(value(fix.track, i, 0)) }
+    assert at == ["0", "1", "1", "1"]
+    assert fix.next == ["leave"]
+    assert fix.extra.len() == 1
+    assert fix.extra[0].action == "leave"
+    assert fix.extra[0].after == [1, 2, 3]
+}
+
+/// Two actions with one name. Only `Leave` breaks the rule.
+@derive(Copy)
+struct Twins { both: bool }
+
+impl verify.Named<Move> for Twins { fn action_name(_m: Self, _a: Move) -> str { "go" } }
+
+impl verify.Model<N, Move> for Twins {
+    fn init(_m: Self, mut out: Vec<N>) { out.push(N { n: 0 }) }
+    fn actions(m: Self, s: N, mut out: Vec<Move>) {
+        if s.n > 0 { return }
+        out.push(Move.Around)
+        if m.both { out.push(Move.Leave) }
+    }
+    fn step(_m: Self, _s: N, a: Move) -> Option<N> { .Some(N { n: if a == Move.Leave { 1 } else { 2 } }) }
+    fn check(_m: Self, s: N, mut broken: Vec<verify.FailureId>) {
+        if s.n == 1 { broken.push(verify.FailureId.invariant("n", verify.FailureKind.Custom("is not one"))) }
+    }
+}
+
+test "another action with the same name does not offer the step" {
+    let bad = record(verify.spec<Twins, N, Move>(Twins { both: true }), .{ name: "twins" })?
+    let run = bad.on_fix("one", record(verify.spec<Twins, N, Move>(Twins { both: false }), .{ name: "twins" })?)?
+    let .Some(fix) = run.fix else { assert false }
+    assert fix.track.steps[1].refused
+}
+
+test "a second design that holds and breaks a rule in the replay gives no page" {
+    let bad = Count { starts: [0], top: 9, bad: 4 }
+    let said = try {
+        let wrong: Run<Count, N, Tick> = Run { verdict: Verdict.Holds { checked: 5, unit: "states", future: false }, ..run_of(bad.clone())? }
+        let _run = run_of(bad.clone())?.on_fix("wrong", wrong)?
+        "played"
+    } catch { NotPlayable { kind, why } => "${kind}: ${why}" }
+    assert said.starts_with("Mismatch: ")
+}
+
+// A proof of a promise.
+
+test "a promise that is kept from the start is still a proof of the promise" {
+    let fix = live_run(Count { starts: [0], top: 0, goal: 0 })?
+    assert fix.verdict == (Verdict.Holds { checked: 1, unit: "states", future: true })
+    let f = told(live_run(Count { starts: [1], top: 1, goal: 0 })?.on_fix("fix", fix)?)
+    assert f.tone == "good"
+    assert !f.says.contains("not for this promise")
+}
+
+// The values.
+
+/// The rows of a run whose state goes through `values`, as `play` makes them.
+priv struct Rows { names: Vec<str>, table: Vec<Vec<Option<str>>> }
+
+priv fn tour<T: Parts>(values: Vec<T>) -> Rows {
+    let cells: Vec<Option<Cell>> = []
+    let table: Vec<Vec<Option<str>>> = []
+    for v in values {
+        cells.push(.Some(Parts.cell(v)))
+        table.push([])
+    }
+    let names: Vec<str> = []
+    split("v", cells, mut names, mut table)
+    Rows { names, table }
+}
+
+/// The first two steps whose rows are the same for different values, or differ for equal ones.
+priv fn lie<T: Parts + std.Eq>(values: Vec<T>) -> str {
+    let t = tour<T>(values)
+    for i in 0..values.len() {
+        for k in 0..i {
+            if (t.table[i] == t.table[k]) != (values[i] == values[k]) { return "steps ${k} and ${i}: ${row(t, k, 0)}, ${row(t, i, 0)}" }
+        }
+    }
+    ""
+}
+
+priv fn row(t: Rows, step: u64, at: u64) -> str {
+    match t.table[step][at] { .Some(v) => v.clone(), .None => "(no such part)" }
+}
+
+priv fn set_of(items: Vec<u64>) -> Set<u64> {
+    let out: Set<u64> = Set.new()
+    for i in items { let _new = out.insert(i) }
+    out
+}
+
+priv fn map_of<K: std.Clone + std.Eq + std.Hash>(keys: Vec<K>) -> Map<K, u64> {
+    let out: Map<K, u64> = Map.new()
+    for i in 0..keys.len() { out.insert(keys[i].clone(), i) }
+    out
+}
+
+/// The same entries as `map_of(keys)`, after the first one is taken out and put back.
+priv fn moved_map<K: std.Clone + std.Eq + std.Hash>(keys: Vec<K>) -> Map<K, u64> {
+    let out = map_of<K>(keys)
+    let _old = out.remove(keys[0])
+    out.insert(keys[0].clone(), 0)
+    out
+}
+
+/// A state that is one list of texts. Its rule: the list has one item.
+@derive(Copy)
+struct Splits {}
+
+impl verify.Named<Tick> for Splits { fn action_name(_m: Self, _a: Tick) -> str { "split" } }
+
+impl verify.Model<Vec<str>, Tick> for Splits {
+    fn init(_m: Self, mut out: Vec<Vec<str>>) { out.push(["a, b"]) }
+    fn actions(_m: Self, _s: Vec<str>, mut out: Vec<Tick>) { out.push(Tick.Add) }
+    fn step(_m: Self, _s: Vec<str>, _a: Tick) -> Option<Vec<str>> { .Some(["a", "b"]) }
+    fn check(_m: Self, s: Vec<str>, mut broken: Vec<verify.FailureId>) {
+        if s.len() > 1 { broken.push(verify.FailureId.invariant("list", verify.FailureKind.Custom("has one item"))) }
+    }
+}
+
+test "a text with a comma does not read like two texts" {
+    let t = record(verify.spec<Splits, Vec<str>, Tick>(Splits {}), .{ name: "splits" })?.track
+    assert value(t, 0, 0) != value(t, 1, 0)
+    assert value(t, 1, 0) == "[a, b]"
+    assert !t.steps[1].sentence.contains("nothing changes")
+}
+
+test "an optional text that says None does not read like another one" {
+    let values: Vec<Option<str>> = [.None, .Some("None"), .Some("Some(None)"), .Some("Some(Some(None))"), .Some(""), .Some("x")]
+    assert lie<Option<str>>(values) == ""
+    let t = tour<Option<str>>(values)
+    assert row(t, 0, 0) == "None"
+    assert row(t, 5, 0) == "x"
+}
+
+test "two map keys that hold a comma keep their own rows" {
+    let m = map_of<(str, str)>([("a, b", "c"), ("a", "b, c")])
+    let t = tour<Map<(str, str), u64>>([m])
+    assert t.names.len() == 2
+    assert t.names[0] != t.names[1]
+    let got: Vec<str> = [row(t, 0, 0), row(t, 0, 1)]
+    got.sort()
+    assert got == ["0", "1"]
+}
+
+test "a set reads the same after an item is taken out and put back" {
+    let moved = set_of([1, 2])
+    let _gone = moved.remove(1)
+    let _new = moved.insert(1)
+    assert moved == set_of([1, 2])
+    assert lie<Set<u64>>([set_of([1, 2]), moved, set_of([1, 3])]) == ""
+}
+
+test "a map in a list reads the same after an entry is taken out and put back" {
+    let a: Vec<Map<str, u64>> = [map_of<str>(["ada", "bob"])]
+    let b: Vec<Map<str, u64>> = [moved_map<str>(["ada", "bob"])]
+    // The list gets longer, so it stays one row.
+    let c: Vec<Map<str, u64>> = [map_of<str>(["ada", "bob"]), map_of<str>([])]
+    assert a == b
+    assert lie<Vec<Map<str, u64>>>([a, b, c]) == ""
+}
+
+@derive(Eq, Hash, breakbeat.Parts)
+enum Odd { None, Some(str), Word(str), Two { a: str, b: str }, Deep(Option<Option<str>>), List(Vec<str>) }
+
+@derive(Copy, Eq, Hash, breakbeat.Parts)
+struct Bare {}
+
+const ODD_WORDS: [str; 18] = ["", "a", "a, b b", "b, b a", "a, b", "b", "[]", "[a]", "{}", "(", "()", "None", "Some(None)", "a: 1", "\"a\"", "\\", "\n", "\\n"]
+
+test "in every built-in shape, two values read the same only when they are equal" {
+    let texts: Vec<str> = []
+    let options: Vec<Option<Option<str>>> = [.None, .Some(.None)]
+    let odd: Vec<Option<Odd>> = [.None, .Some(.None), .Some(.Deep(.None)), .Some(.Deep(.Some(.None))), .Some(.List([]))]
+    let lists: Vec<Vec<str>> = [[]]
+    let pairs: Vec<Vec<(str, str)>> = [[]]
+    let keyed: Vec<Vec<Map<str, u64>>> = [[]]
+    let sets: Vec<Vec<Set<str>>> = [[]]
+    for w in ODD_WORDS {
+        texts.push(w.clone())
+        options.push(.Some(.Some(w.clone())))
+        odd.push(.Some(.Some(w.clone())))
+        odd.push(.Some(.Word(w.clone())))
+        odd.push(.Some(.Deep(.Some(.Some(w.clone())))))
+        lists.push([w.clone()])
+        keyed.push([map_of<str>([w.clone()])])
+        let one: Set<str> = Set.new()
+        let _new = one.insert(w.clone())
+        sets.push([one])
+        for x in ODD_WORDS {
+            odd.push(.Some(.Two { a: w.clone(), b: x.clone() }))
+            odd.push(.Some(.List([w.clone(), x.clone()])))
+            lists.push([w.clone(), x.clone()])
+            pairs.push([(w.clone(), x.clone())])
+            keyed.push([map_of<str>([w.clone(), x.clone()])])
+        }
+    }
+    assert lie<str>(texts) == ""
+    assert lie<Option<Option<str>>>(options) == ""
+    assert lie<Option<Odd>>(odd) == ""
+    assert lie<Vec<str>>(lists) == ""
+    assert lie<Vec<(str, str)>>(pairs) == ""
+    assert lie<Vec<Map<str, u64>>>(keyed) == ""
+    assert lie<Vec<Set<str>>>(sets) == ""
+    let units: Vec<()> = [(), ()]
+    assert Parts.cell(units).text() == "[(), ()]"
+    let bare: Vec<Option<Bare>> = [.None, .Some(Bare {})]
+    assert lie<Option<Bare>>(bare) == ""
+}
+
+test "an entry that holds an empty map does not read like no entry" {
+    let none: Map<str, Map<str, u64>> = Map.new()
+    let empty = none.clone()
+    empty.insert("a", map_of<str>([]))
+    let full = none.clone()
+    full.insert("a", map_of<str>(["x"]))
+    assert lie<Map<str, Map<str, u64>>>([none, empty, full]) == ""
+}
+
+test "a key with a dot does not read like a part of another entry" {
+    let m: Map<str, Option<N>> = Map.new()
+    m.insert("a", .Some(N { n: 1 }))
+    m.insert("a.n", .Some(N { n: 2 }))
+    m.insert("a.n.n", .Some(N { n: 3 }))
+    let other: Map<str, Map<str, u64>> = Map.new()
+    other.insert("a", map_of<str>(["b.c"]))
+    other.insert("a.b", map_of<str>(["c"]))
+    let names = tour<Map<str, Map<str, u64>>>([other]).names
+    assert names.len() == 2
+    assert names[0] != names[1]
+    assert tour<Map<str, Option<N>>>([m]).names.len() == 3
+}
+
+test "the numbers in a set stand in the order of their size" {
+    assert Parts.cell(set_of([10, 9, 100])).text() == "[9, 10, 100]"
+    let below: Set<i32> = Set.new()
+    for n in [3i32, -2i32, -10i32, 0i32] { let _new = below.insert(n) }
+    assert Parts.cell(below).text() == "[-10, -2, 0, 3]"
+}
+
+/// A key that never tells its number.
+@derive(Copy, Eq, Hash)
+struct Secret { n: u64 }
+
+impl Parts for Secret { fn cell(_x: Self) -> Cell { Cell.Text("secret") } }
+
+test "two map entries whose keys read the same keep a row each" {
+    let two = map_of<Secret>([Secret { n: 1 }, Secret { n: 2 }])
+    let t = tour<Map<Secret, u64>>([two, moved_map<Secret>([Secret { n: 1 }, Secret { n: 2 }])])
+    assert t.names == ["v.secret", "v.secret (2)"]
+    for i in 0..2 {
+        assert row(t, i, 0) == "0"
+        assert row(t, i, 1) == "1"
+    }
+}
+
+/// Goes from one secret to another one, or stays.
+@derive(Copy)
+struct Quiet { to: u64 }
+
+impl verify.Named<Tick> for Quiet { fn action_name(_m: Self, _a: Tick) -> str { "go" } }
+
+impl verify.Model<Secret, Tick> for Quiet {
+    fn init(_m: Self, mut out: Vec<Secret>) { out.push(Secret { n: 0 }) }
+    fn actions(_m: Self, _s: Secret, mut out: Vec<Tick>) { out.push(Tick.Add) }
+    fn step(m: Self, _s: Secret, _a: Tick) -> Option<Secret> { .Some(Secret { n: m.to }) }
+    fn check(_m: Self, s: Secret, mut broken: Vec<verify.FailureId>) {
+        if s.n == 1 { broken.push(verify.FailureId.invariant("n", verify.FailureKind.Custom("is not one"))) }
+    }
+}
+
+test "nothing changes only when the state stays the same" {
+    let run = record(verify.spec<Quiet, Secret, Tick>(Quiet { to: 1 }), .{ name: "quiet" })?
+    assert run.track.steps[1].sentence == "go: no row changes."
+    let still = run.on_fix("still", record(verify.spec<Quiet, Secret, Tick>(Quiet { to: 0 }), .{ name: "quiet" })?)?
+    let .Some(fix) = still.fix else { assert false }
+    assert fix.track.steps[1].sentence == "go: nothing changes."
+}
+
+test "a sentence tells an empty text from the word empty, and no part from the word nothing" {
+    assert show_value(.Some("")) == "empty"
+    assert show_value(.Some("empty")) == "\"empty\""
+    assert show_value(.None) == "nothing"
+    assert show_value(.Some("nothing")) == "\"nothing\""
+}
+
+test "a sentence never gives two different texts the same words" {
+    let values: Vec<Option<str>> = [.None, .Some(""), .Some("empty"), .Some("nothing"), .Some("\"empty\""), .Some("\"nothing\""), .Some("\"\""), .Some("\"\\\"empty\\\"\"")]
+    let shown: Vec<str> = []
+    for v in values {
+        let words = show_value(v)
+        assert !shown.contains(words)
+        shown.push(words)
+    }
+    // Only a quote at the start needs more quotes.
+    for plain in ["x", "None", "say \"empty\"", "a\\b", " \"", "empty "] { assert show_value(.Some(plain.clone())) == plain }
+}
+
+// The starting state of a wrong symmetry.
+
+impl verify.Symmetric<N> for Count {
+    fn canonical(_m: Self, s: N) -> N { N { n: if s.n == 1 { 2 } else { 0 } } }
+}
+
+test "a wrong symmetry is not shown on a starting state that the checker did not name" {
+    let said = try {
+        let _run = record(counter(Count { starts: [0, 1], top: 0 }).fold(), .{ name: "symmetry" })?
+        "played"
+    } catch { NotPlayable { kind, why } => "${kind}: ${why}" }
+    assert said.starts_with("SymmetryNonIdempotent: ")
+    assert said.contains("not idempotent after 0 steps")
+}
+
+test "a wrong symmetry with one possible starting state is still shown" {
+    let one = record(counter(Count { starts: [1], top: 0 }).fold(), .{ name: "symmetry" })?
+    assert one.verdict is .Broken { ending: .Rule, .. }
+    assert value(one.track, 0, 0) == "1"
+    // The same starting state twice is one starting state.
+    assert value(record(counter(Count { starts: [1, 1], top: 0 }).fold(), .{ name: "symmetry" })?.track, 0, 0) == "1"
+}
+
+// The walk before a promise, and a page without a design.
+
+priv fn walk_of(move m: Count, options: verify.ExploreOptions) -> str {
+    try {
+        let _run: Run<Count, N, Tick> = record_promise(counter(m), options)?
+        "played"
+    } catch { NotPlayable { kind, why } => "${kind}: ${why}" }
+}
+
+test "a promise that was not checked says what the walk found first" {
+    let rule = walk_of(Count { starts: [0], top: 3, bad: 2 }, .{ name: "count" })
+    let .Violated { detail, .. } = counter(Count { starts: [0], top: 3, bad: 2 }).try_explore(.{ name: "count" }).verdict else { assert false }
+    assert rule.starts_with("Violated: ")
+    assert rule.contains("n: n is never bad")
+    assert rule.contains(detail)
+    let dead = walk_of(Count { starts: [0], top: 3 }, .{ name: "count", deadlock: true })
+    assert dead.starts_with("Deadlock: ")
+    let limit = walk_of(Count { starts: [0], top: 50 }, .{ name: "count", max_states: .Some(5) })
+    assert limit == "Bounded: the checker stopped at a limit after 5 states, so this is not a proof"
+    assert walk_of(Count { starts: [], top: 1 }, .{ name: "count" }).starts_with("InitNone: ")
+}
+
+test "a page without a design says so, and has no player" {
+    let html = page("x <y>", "about & more").html()
+    assert html.contains("<p>This page has no design yet.</p>")
+    assert html.contains("<h1>x &lt;y&gt;</h1>")
+    assert html.contains("about &amp; more")
+    assert !html.contains("<script")
+}
+
+test "a promise is not checked after a wrong symmetry, and the checker's own words say which" {
+    // From 1, `canonical` gives 2, and from 2 it gives 0. From 2, the next state has no action, and both give 0.
+    for m in [Count { starts: [1], top: 0 }, Count { starts: [2], top: 3 }] {
+        let .Violated { id, detail, .. } = counter(m.clone()).fold().try_explore(.{ name: "count" }).verdict else { assert false }
+        let said = try {
+            let _run: Run<Count, N, Tick> = record_promise(counter(m.clone()).fold(), .{ name: "count" })?
+            NotPlayable { kind: "played", why: "" }
+        } catch { NotPlayable { kind, why } => NotPlayable { kind, why } }
+        assert said.kind == (if m.top == 0 { "SymmetryNonIdempotent" } else { "SymmetryUnsound" })
+        assert said.kind == fault_kind(id)
+        assert said.why.contains("found a wrong symmetry")
+        assert detail.contains("Symmetric.canonical")
+        assert said.why.contains(detail)
+    }
+}
+
+// A folded model that breaks a rule or a promise.
+
+/// Two people and one room. `ruled`: only one may be inside. `again` is the fix: look again at the door.
+@derive(Copy)
+struct Room { ruled: bool, again: bool }
+
+@derive(Copy, Eq, Hash, breakbeat.Parts)
+enum Place { Away, Looked, Inside }
+
+@derive(Copy, Eq, Hash, breakbeat.Parts)
+struct Places { ann: Place, bob: Place }
+
+@derive(Copy, Eq)
+enum Walk { AnnLooks, BobLooks, AnnEnters, BobEnters, AnnLeaves, BobLeaves }
+
+const WALKS: [Walk; 6] = [.AnnLooks, .BobLooks, .AnnEnters, .BobEnters, .AnnLeaves, .BobLeaves]
+
+impl verify.Named<Walk> for Room {
+    fn action_name(_m: Self, a: Walk) -> str {
+        match a {
+            .AnnLooks => "Ann looks",
+            .BobLooks => "Bob looks",
+            .AnnEnters => "Ann enters",
+            .BobEnters => "Bob enters",
+            .AnnLeaves => "Ann leaves",
+            .BobLeaves => "Bob leaves",
+        }
+    }
+}
+
+priv fn rank(p: Place) -> u64 { match p { .Away => 0, .Looked => 1, .Inside => 2 } }
+
+/// The two people are interchangeable. In the canonical state, Ann is not further than Bob.
+impl verify.Symmetric<Places> for Room {
+    fn canonical(_m: Self, s: Places) -> Places { if rank(s.ann) > rank(s.bob) { Places { ann: s.bob, bob: s.ann } } else { s } }
+}
+
+impl verify.Model<Places, Walk> for Room {
+    fn init(_m: Self, mut out: Vec<Places>) { out.push(Places { ann: .Away, bob: .Away }) }
+    fn actions(m: Self, s: Places, mut out: Vec<Walk>) {
+        for a in WALKS { if verify.Model.step(m, s, a) is .Some(_) { out.push(a) } }
+    }
+    fn step(m: Self, s: Places, a: Walk) -> Option<Places> {
+        let ann = a is .AnnLooks | .AnnEnters | .AnnLeaves
+        let me = if ann { s.ann } else { s.bob }
+        let other = if ann { s.bob } else { s.ann }
+        let next: Place = match a {
+            .AnnLooks | .BobLooks => {
+                if me != Place.Away || other == Place.Inside { return .None }
+                .Looked
+            },
+            .AnnEnters | .BobEnters => {
+                if me != Place.Looked || (m.again && other == Place.Inside) { return .None }
+                .Inside
+            },
+            .AnnLeaves | .BobLeaves => {
+                if me == Place.Away { return .None }
+                .Away
+            },
+        }
+        .Some(if ann { Places { ann: next, ..s } } else { Places { bob: next, ..s } })
+    }
+    fn check(m: Self, s: Places, mut broken: Vec<verify.FailureId>) {
+        if m.ruled && s.ann == Place.Inside && s.bob == Place.Inside { broken.push(verify.FailureId.invariant("room", verify.FailureKind.Custom("has one person"))) }
+    }
+}
+
+/// The promise: someone goes inside. Looking and leaving again and again breaks it.
+impl verify.Temporal<Places, Walk, Goal, NoLaw> for Room {
+    fn holds(_m: Self, _p: Goal, s: Places) -> bool { s.ann == Place.Inside || s.bob == Place.Inside }
+    fn properties(_m: Self, mut props: Vec<verify.Property<Goal>>, mut _fair: Vec<verify.Fairness<NoLaw>>) { props.push(verify.Property.Eventually { pred: Goal.Done }) }
+}
+
+priv fn folded_room(ruled: bool, again: bool) -> verify.Spec<Room, Places, Walk, verify.Folded<Room, Places>> {
+    verify.spec<Room, Places, Walk>(Room { ruled, again }).fold()
+}
+
+/// Takes the steps of a track by their names, as `actions` and `step` of the model allow them, and gives
+/// each state. The rows of the track must show that state.
+priv fn real_states(m: Room, t: TrackData) -> Vec<Places> {
+    let inits: Vec<Places> = []
+    verify.Model.init(m, mut inits)
+    let cur = inits[0]
+    let out: Vec<Places> = [cur]
+    assert t.names == ["ann", "bob"]
+    for i in 0..t.steps.len() {
+        if i > 0 {
+            let acts: Vec<Walk> = []
+            verify.Model.actions(m, cur, mut acts)
+            let next: Option<Places> = .None
+            for a in acts { if verify.Named.action_name(m, a) == t.steps[i].action { next = verify.Model.step(m, cur, a) } }
+            let .Some(n) = next else { assert false }
+            cur = n
+            out.push(cur)
+        }
+        assert t.steps[i].values == [.Some(Parts.cell(cur.ann).text()), .Some(Parts.cell(cur.bob).text())]
+    }
+    out
+}
+
+/// How many states are not the one that stands for their group.
+priv fn mirrored(m: Room, states: Vec<Places>) -> u64 {
+    let n: u64 = 0
+    for s in states { if verify.Symmetric.canonical(m, s) != s { n += 1 } }
+    n
+}
+
+test "a folded model that breaks a rule shows the real states of the run" {
+    // The walk merges states.
+    let .Proved { stats: .Graph { folded, .. } } = folded_room(false, false).try_explore(.{ name: "room" }).verdict else { assert false }
+    assert folded > 0
+    let p = page("t", "")
+    p.add("the failing design", "", record(folded_room(true, false), .{ name: "room" })?)
+    let d = p.data.designs[0]
+    assert d.rule == "room: has one person"
+    let m = Room { ruled: true, again: false }
+    let states = real_states(m, d.track)
+    assert mirrored(m, states) > 0
+    for i in 0..states.len() {
+        let broken: Vec<verify.FailureId> = []
+        verify.Model.check(m, states[i], mut broken)
+        assert (broken.len() > 0) == (i + 1 == states.len())
+        assert d.track.steps[i].broken.len() == broken.len()
+    }
+}
+
+test "a folded proof of the second design is a green answer that counts groups" {
+    let fix = record(folded_room(true, true), .{ name: "room" })?
+    let .Holds { checked, unit, .. } = fix.verdict else { assert false }
+    assert unit == "groups of equivalent states"
+    let f = words_of(record(folded_room(true, false), .{ name: "room" })?.on_fix("look again", fix)?)
+    assert f.tone == "good"
+    assert f.result == "step 4 refused, no rule broken"
+    assert f.says.contains("(${checked} groups of equivalent states)")
+}
+
+test "a folded model that breaks a promise shows the real loop" {
+    let run = record_promise(folded_room(true, true), .{ name: "room" })?
+    let .Broken { future: true, ending: .Loop { from }, .. } = run.verdict else { assert false }
+    let p = page("t", "")
+    p.add("the design", "", run)
+    let m = Room { ruled: true, again: true }
+    let states = real_states(m, p.data.designs[0].track)
+    assert mirrored(m, states) > 0
+    assert states[states.len() - 1] == states[from]
+    assert states.len() - 1 > from
+    for s in states { assert !verify.Temporal.holds(m, Goal.Done, s) }
+}

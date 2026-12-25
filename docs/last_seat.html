@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>The last seat</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --font: "Avenir Next", Avenir, "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bg: #ffffff;
+  --panel: #f1f4f9;
+  --line: #d3dae6;
+  --ink: #141b2d;
+  --soft: #4b5670;
+  --still: #e3e8f1;
+  --still-ink: #46516b;
+  --break: #cf2417;
+  --break-ink: #ffffff;
+  --break-wash: #fde7e4;
+  --hold: #0b7a55;
+  --v1: #2647d8; --v1-ink: #ffffff;
+  --v2: #ffbf3c; --v2-ink: #2b1d00;
+  --v3: #0f7d8c; --v3-ink: #ffffff;
+  --v4: #8a3fc4; --v4-ink: #ffffff;
+  --v5: #a7d65c; --v5-ink: #16240a;
+  --v6: #f59ac4; --v6-ink: #3b0820;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #10141f;
+    --panel: #1a2030;
+    --line: #333d54;
+    --ink: #eef2fb;
+    --soft: #aab5cd;
+    --still: #283045;
+    --still-ink: #bcc6dc;
+    --break: #ff6a57;
+    --break-ink: #2a0500;
+    --break-wash: #43201f;
+    --hold: #4fd6a2;
+    --v1: #7f9bff; --v1-ink: #0a1440;
+    --v2: #ffc857; --v2-ink: #2b1d00;
+    --v3: #4cc4d2; --v3-ink: #03262b;
+    --v4: #c99af0; --v4-ink: #2a0a45;
+    --v5: #b4de72; --v5-ink: #16240a;
+    --v6: #f7a8cc; --v6-ink: #3b0820;
+  }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 16px/1.5 var(--font); }
+main { max-width: 1180px; margin: 0 auto; padding: 40px 28px 56px; }
+h1, h2, h3, p { margin: 0; overflow-wrap: anywhere; }
+h1 { font-size: clamp(1.75rem, 1.2rem + 2.2vw, 2.75rem); line-height: 1.1; letter-spacing: -0.02em; font-weight: 700; text-wrap: balance; }
+.about { margin-top: 10px; max-width: 68ch; color: var(--soft); text-wrap: pretty; }
+button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+a { color: inherit; text-underline-offset: 3px; }
+button:focus-visible, a:focus-visible, .scroll:focus-visible { outline: 3px solid var(--v1); outline-offset: 2px; }
+
+.designs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.designs button { display: flex; align-items: center; gap: 9px; min-height: 46px; padding: 8px 16px 8px 12px; background: var(--bg); border: 1.5px solid var(--line); border-radius: 10px; font-weight: 600; text-align: left; line-height: 1.2; }
+.designs span { min-width: 0; overflow-wrap: anywhere; }
+.designs svg { flex: none; width: 18px; height: 18px; }
+.designs .bad svg { color: var(--break); }
+.designs .good svg { color: var(--hold); }
+.designs button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.designs button[aria-pressed="true"] svg { color: inherit; }
+
+.key { margin-top: 24px; font-size: .875rem; color: var(--soft); }
+.key b { color: var(--ink); }
+
+.verdict { margin-top: 30px; font-size: clamp(1.3rem, 1.05rem + 1vw, 1.75rem); line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; text-wrap: balance; }
+.verdict b { color: var(--break); }
+.holds .verdict b { color: var(--hold); }
+.note { margin-top: 6px; max-width: 72ch; color: var(--soft); text-wrap: pretty; }
+
+.dock { position: sticky; top: 0; z-index: 3; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px 28px; align-items: center; margin-top: 18px; padding: 12px 0; background: var(--bg); }
+.say { display: flex; flex-direction: column; justify-content: center; gap: 2px; font-size: 1.125rem; line-height: 1.35; overflow-wrap: anywhere; }
+.say b { font-weight: 700; }
+.say .other { font-size: 1rem; color: var(--soft); }
+.say small { font-size: .875rem; color: var(--soft); font-variant-numeric: tabular-nums; }
+.controls { display: flex; gap: 8px; }
+.controls button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 48px; min-height: 48px; padding: 0 14px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--bg); font-weight: 600; white-space: nowrap; transition: transform 120ms ease-out; }
+.controls button:active { transform: scale(.97); }
+.controls svg { width: 18px; height: 18px; flex: none; }
+.controls .short { display: none; }
+.controls .play { min-width: 138px; background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.controls .jump { border-color: var(--break); color: var(--break); }
+.controls button[aria-disabled="true"] { opacity: .45; cursor: default; }
+@media (hover: hover) and (pointer: fine) {
+  .designs button:not([aria-pressed="true"]):hover, .controls button:not(.play, [aria-disabled="true"]):hover { background: var(--panel); }
+}
+
+.scroll { overflow-x: auto; overscroll-behavior-x: contain; border-radius: 12px; background: var(--panel); padding: 14px 0 18px; scroll-snap-type: x mandatory; scroll-padding-left: var(--name); }
+/* 8px: the edge that `fit` leaves free on the right. */
+.wide { width: max-content; min-width: 100%; padding-right: 8px; }
+.track { display: grid; grid-template-columns: var(--name) repeat(var(--n), var(--col)); row-gap: 6px; position: relative; width: max-content; }
+/* The least width of the row names and of a step. `fit` makes both wider, so that a whole number of steps is in view. */
+.scroll { --least-name: 148px; --least-col: 104px; --name: var(--least-name); --col: var(--least-col); }
+.long { --least-col: 88px; }
+.track > * { grid-row: var(--r); }
+.name { grid-column: 1; position: sticky; left: 0; z-index: 2; align-self: stretch; display: flex; align-items: center; width: var(--name); padding: 0 12px 0 16px; background: var(--panel); font-weight: 600; font-size: .9375rem; line-height: 1.15; overflow-wrap: anywhere; }
+.corner { align-items: flex-end; padding-bottom: 12px; color: var(--soft); font-size: .8125rem; }
+.head { display: flex; flex-direction: column; gap: 1px; margin: 0 2px 4px; padding: 7px 9px 8px; border-radius: 8px; font-size: .8125rem; line-height: 1.25; font-weight: 600; overflow-wrap: anywhere; position: relative; z-index: 1; scroll-snap-align: start; scroll-margin-left: 2px; }
+.head i { font-style: normal; font-weight: 400; color: var(--soft); font-variant-numeric: tabular-nums; }
+.head.later span, .head.later em { visibility: hidden; }
+.head.now { background: var(--bg); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.head em { align-self: flex-start; margin-top: 3px; padding: 1px 7px; border-radius: 99px; background: var(--ink); color: var(--bg); font-style: normal; }
+.head.no span { text-decoration: line-through; color: var(--soft); }
+.head.hit { background: var(--break); color: var(--break-ink); box-shadow: none; }
+.head.hit i { color: inherit; }
+.band { align-self: stretch; margin: 0 2px; border-radius: 8px; background: var(--break-wash); box-shadow: inset 0 0 0 2px var(--break); }
+.bar { position: relative; z-index: 1; min-height: 42px; margin: 0 5px; border-radius: 7px; overflow: clip; display: flex; align-items: center; background: var(--still); color: var(--still-ink); font-size: .875rem; line-height: 1.15; font-weight: 600; }
+.bar span { position: sticky; left: calc(var(--name) + 4px); padding: 4px 10px; max-width: 100%; overflow-wrap: anywhere; }
+.bar.still { min-height: 26px; font-size: .75rem; font-weight: 400; }
+.v1 { background: var(--v1); color: var(--v1-ink); } .v2 { background: var(--v2); color: var(--v2-ink); }
+.v3 { background: var(--v3); color: var(--v3-ink); } .v4 { background: var(--v4); color: var(--v4-ink); }
+.v5 { background: var(--v5); color: var(--v5-ink); } .v6 { background: var(--v6); color: var(--v6-ink); }
+.count { background: var(--bg); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line); }
+.flag { z-index: 1; margin: 0 2px; align-self: end; justify-self: end; padding: 6px 12px; border-radius: 8px; background: var(--break); color: var(--break-ink); font-weight: 700; font-size: .9375rem; line-height: 1.25; overflow-wrap: anywhere; }
+.flag.first { justify-self: start; }
+.off { visibility: hidden; }
+
+.fix { position: sticky; left: 0; width: var(--view, 100%); padding: 0 16px; margin: 26px 0 12px; }
+.fix h3 { font-size: 1.125rem; line-height: 1.25; font-weight: 700; }
+.fix p { margin-top: 4px; max-width: 72ch; color: var(--soft); }
+.fix.good h3 b { color: var(--hold); } .fix.bad h3 b { color: var(--break); }
+
+.dots { margin-top: 26px; }
+.dots div { height: 12px; background: radial-gradient(circle at 5px 6px, var(--hold) 3.6px, transparent 4.2px) 0 0 / 12px 12px; }
+.dots p { margin-top: 10px; font-size: .875rem; color: var(--soft); }
+.text { margin-top: 18px; }
+/* No `display` here: another value than the browser's own takes the triangle away. */
+.text summary { width: fit-content; min-height: 44px; padding: 10px 0; font-weight: 600; cursor: pointer; }
+.text summary:focus-visible { outline: 3px solid var(--v1); outline-offset: 2px; }
+.text h3 { margin-top: 10px; font-size: 1rem; }
+.text ul { margin: 6px 0 0; padding: 0; list-style: none; font-size: .9375rem; }
+.text li { padding: 4px 0; overflow-wrap: anywhere; }
+.text .raw { margin-top: 6px; font-size: .9375rem; white-space: pre-wrap; }
+.keys, footer { font-size: .875rem; color: var(--soft); }
+.keys { margin-top: 12px; }
+kbd { font: inherit; font-weight: 600; color: var(--ink); padding: 0 6px; border: 1px solid var(--line); border-radius: 5px; }
+footer { margin-top: 36px; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+/* A device with only touch has no keys to press. A mouse or a trackpad says that it may have them. */
+@media (any-pointer: coarse) { .keys { display: none; } }
+@media (any-pointer: fine) { .keys { display: block; } }
+@media (max-width: 760px) {
+  main { padding: 24px 16px 40px; }
+  .designs { display: grid; grid-template-columns: 1fr 1fr; margin-top: 8px; }
+  .designs button { padding: 8px 10px; font-size: .9375rem; }
+  .verdict { margin-top: 22px; }
+  .dock { grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 10px -16px 0; padding: 8px 16px 10px; }
+  .key { margin-top: 20px; font-size: .8125rem; }
+  .say { font-size: 1rem; justify-content: flex-start; } .say .other { font-size: .9375rem; }
+  .controls { gap: 6px; }
+  .controls { flex-wrap: wrap; }
+  .controls button { flex: 1 0 auto; padding: 0 8px; min-width: 44px; gap: 6px; }
+  .controls .play { min-width: 114px; }
+  .scroll { --least-name: 82px; --least-col: 82px; margin: 0 -16px; border-radius: 0; }
+  .name { padding: 0 6px 0 16px; font-size: .8125rem; } .corner { padding-bottom: 10px; }
+  .head { padding: 6px; font-size: .75rem; }
+  .bar { margin: 0 3px; font-size: .8125rem; } .bar span { padding: 4px 7px; }
+}
+@media (max-width: 480px) {
+  .controls .jump svg, .controls .long-label { display: none; }
+  .controls { gap: 5px; } .controls button { padding: 0 6px; font-size: .9375rem; }
+  .controls .short { display: inline; }
+}
+@media (prefers-reduced-motion: reduce) { .controls button { transition: none; } .controls button:active { transform: none; } }
+</style>
+</head>
+<body>
+<noscript><p style="padding:24px">This page plays a run step by step, and needs JavaScript for that. It loads nothing from the network.</p></noscript>
+<main id="app" hidden>
+<h1 id="title"></h1>
+<p class="about" id="about"></p>
+<p class="key"><b id="pick">Pick a design:</b> &#215; breaks the rule, &#10003; holds.</p>
+<div class="designs" id="designs" role="group" aria-label="Designs"></div>
+<section id="design">
+<h2 class="verdict" id="verdict"></h2>
+<p class="note" id="note"></p>
+<div id="run">
+<div class="dock">
+<p class="say" id="say" aria-live="polite" aria-atomic="true"></p>
+<div class="controls" role="group" aria-label="Player">
+<button type="button" id="back"></button>
+<button type="button" id="play" class="play"></button>
+<button type="button" id="next"></button>
+<button type="button" id="jump" class="jump"></button>
+</div>
+</div>
+<div class="scroll" id="scroll" tabindex="0" role="region" aria-label="The run, step by step"></div>
+<p class="keys"><kbd>Space</kbd> presses the focused button, and otherwise plays or pauses. <kbd>&#8592;</kbd> <kbd>&#8594;</kbd> go one step, <kbd>End</kbd> jumps to the break.</p>
+<details class="text" id="text"></details>
+</div>
+<div class="dots" id="dots" hidden><div id="full"></div><div id="rest"></div><p id="dotsay"></p></div>
+</section>
+<footer><p><a href="https://butshouldwe.com/breakbeat/" target="_blank" rel="noopener">Made with Breakbeat</a>. Every step, value and count comes from the checker.</p></footer>
+</main>
+<script type="application/json" id="data">{"title":"The last seat","about":"Two buyers, one seat left. The rule: the seat is never sold twice.","designs":[{"label":"Pay without a second look","note":"Each buyer looks first and pays later.","holds":false,"checked":0,"unit":"","future":false,"rule":"last seat: sold twice","detail":"tickets breaks last seat custom:sold twice after 4 steps","ending":"rule","from":0,"track":{"names":["ann","bob","tickets_sold"],"steps":[{"action":"","refused":false,"broken":[],"sentence":"The run starts here.","values":["Waiting","Waiting","0"]},{"action":"Ann looks","refused":false,"broken":[],"sentence":"Ann looks: ann goes from Waiting to SawFreeSeat.","values":["SawFreeSeat","Waiting","0"]},{"action":"Bob looks","refused":false,"broken":[],"sentence":"Bob looks: bob goes from Waiting to SawFreeSeat.","values":["SawFreeSeat","SawFreeSeat","0"]},{"action":"Ann pays","refused":false,"broken":[],"sentence":"Ann pays: ann goes from SawFreeSeat to HasTicket, tickets_sold goes from 0 to 1.","values":["HasTicket","SawFreeSeat","1"]},{"action":"Bob pays","refused":false,"broken":["last seat: sold twice"],"sentence":"Bob pays: bob goes from SawFreeSeat to HasTicket, tickets_sold goes from 1 to 2.","values":["HasTicket","HasTicket","2"]}],"text":["0. start: ann=Waiting | bob=Waiting | tickets_sold=0","1. Ann looks: ann=SawFreeSeat | bob=Waiting | tickets_sold=0","2. Bob looks: ann=SawFreeSeat | bob=SawFreeSeat | tickets_sold=0","3. Ann pays: ann=HasTicket | bob=SawFreeSeat | tickets_sold=1","4. Bob pays: ann=HasTicket | bob=HasTicket | tickets_sold=2 [breaks last seat: sold twice]"]},"fix":{"label":"Check again on payment","track":{"names":["ann","bob","tickets_sold"],"steps":[{"action":"","refused":false,"broken":[],"sentence":"The same run starts here.","values":["Waiting","Waiting","0"]},{"action":"Ann looks","refused":false,"broken":[],"sentence":"Ann looks: ann goes from Waiting to SawFreeSeat.","values":["SawFreeSeat","Waiting","0"]},{"action":"Bob looks","refused":false,"broken":[],"sentence":"Bob looks: bob goes from Waiting to SawFreeSeat.","values":["SawFreeSeat","SawFreeSeat","0"]},{"action":"Ann pays","refused":false,"broken":[],"sentence":"Ann pays: ann goes from SawFreeSeat to HasTicket, tickets_sold goes from 0 to 1.","values":["HasTicket","SawFreeSeat","1"]},{"action":"Bob pays","refused":true,"broken":[],"sentence":"Bob pays: refused. Nothing changes.","values":["HasTicket","SawFreeSeat","1"]}],"text":["0. start: ann=Waiting | bob=Waiting | tickets_sold=0","1. Ann looks: ann=SawFreeSeat | bob=Waiting | tickets_sold=0","2. Bob looks: ann=SawFreeSeat | bob=SawFreeSeat | tickets_sold=0","3. Ann pays: ann=HasTicket | bob=SawFreeSeat | tickets_sold=1","4. Bob pays (refused): ann=HasTicket | bob=SawFreeSeat | tickets_sold=1"]},"next":[],"extra":[],"result":"step 4 refused, no rule broken","tone":"good","says":"The checker tried the whole design (8 states), not only these steps, and found no broken rule. A state is one combination of the values in the rows."}},{"label":"Check again on payment","note":"A payment goes through only while the seat is free.","holds":true,"checked":8,"unit":"states","future":false,"rule":"","detail":"","ending":"","from":0,"track":{"names":[],"steps":[],"text":[]},"fix":null}]}</script>
+<script>
+(function () {
+  "use strict";
+  var page = JSON.parse(document.getElementById("data").textContent);
+  var $ = function (id) { return document.getElementById(id); };
+  var calm = matchMedia("(prefers-reduced-motion: reduce)");
+  var ICON = {
+    bad: "M5 5l10 10M15 5L5 15", good: "M4 10.5l4 4 8-9",
+    play: "M6 4l10 6-10 6z", pause: "M7 4v12M13 4v12", back: "M12.5 4.5L7 10l5.5 5.5", next: "M7.5 4.5L13 10l-5.5 5.5"
+  };
+  var design = null, tracks = [], at = 0, last = 0, timer = 0;
+  // The steps in view: how many, how wide, and the first one.
+  var seen = 1, col = 0, first = 0;
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  // Text that may break inside a long name such as SawFreeSeat.
+  function soft(e, text) {
+    var gap = /[a-z0-9](?=[A-Z])|_(?=.)/g, from = 0, m;
+    while ((m = gap.exec(text))) {
+      e.append(document.createTextNode(text.slice(from, m.index + 1)), el("wbr"));
+      from = m.index + 1;
+    }
+    e.appendChild(document.createTextNode(text.slice(from)));
+    return e;
+  }
+  function icon(name) {
+    var ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path");
+    s.setAttribute("viewBox", "0 0 20 20"); s.setAttribute("aria-hidden", "true");
+    p.setAttribute("d", ICON[name]); p.setAttribute("stroke", "currentColor"); p.setAttribute("stroke-width", "2.6");
+    p.setAttribute("stroke-linecap", "round"); p.setAttribute("stroke-linejoin", "round");
+    p.setAttribute("fill", name === "play" ? "currentColor" : "none");
+    s.appendChild(p); return s;
+  }
+  function label(btn, name, text, says) {
+    btn.replaceChildren(icon(name));
+    if (text) btn.appendChild(el("span", "", text));
+    if (says) btn.setAttribute("aria-label", says);
+  }
+  function count(n, unit) {
+    if (n === 1) unit = unit.indexOf("groups ") === 0 ? unit.replace("groups", "group") : unit.replace(/s$/, "");
+    return n.toLocaleString("en") + " " + unit;
+  }
+  function plural(n, one) { return n.toLocaleString("en") + " " + one + (n === 1 ? "" : "s"); }
+
+  // One colour per value, the same on every design. A value that several rows share at the
+  // break comes first: that overlap is the bug.
+  var hues = new Map();
+  function claim(v) { if (v !== null && !hues.has(v)) hues.set(v, "v" + (hues.size % 6 + 1)); }
+  function busy(t, r) { return new Set(t.steps.map(function (s) { return s.values[r]; })).size > 6; }
+  function moved(t, r, i) { return t.steps[i].values[r] !== t.steps[0].values[r]; }
+  page.designs.forEach(function (d) {
+    if (d.holds) return;
+    var t = d.track, end = t.steps.length - 1, seen = new Map();
+    t.names.forEach(function (_, r) {
+      var v = t.steps[end].values[r];
+      if (moved(t, r, end) && !busy(t, r)) seen.set(v, (seen.get(v) || 0) + 1);
+    });
+    seen.forEach(function (n, v) { if (n > 1) claim(v); });
+  });
+  page.designs.forEach(function (d) {
+    [d.track, d.fix && d.fix.track].forEach(function (t) {
+      if (t) t.steps.forEach(function (s, i) {
+        s.values.forEach(function (v, r) { if (moved(t, r, i) && !busy(t, r)) claim(v); });
+      });
+    });
+  });
+
+  // Draws a whole run once. `show` then uncovers it up to a step.
+  function draw(t, hit, from, flagText) {
+    var n = t.steps.length, g = el("div", "track"), heads = [], bars = [], marks = [], flag = null;
+    var top = hit >= 0 ? 2 : 1;
+    g.style.setProperty("--n", n);
+    function put(e, row, a, b) { e.style.setProperty("--r", row); e.style.gridColumn = (a + 2) + " / " + (b + 3); g.appendChild(e); return e; }
+    if (hit >= 0) marks.push(put(el("div", "band"), "1 / " + (t.names.length + 3), from, hit));
+    var corner = el("div", "name corner"); corner.style.setProperty("--r", top); g.appendChild(corner);
+    t.steps.forEach(function (s, i) {
+      var h = el("div", "head" + (s.refused ? " no" : ""));
+      h.appendChild(el("i", "", i === 0 ? "Start" : "Step " + i));
+      if (i) h.appendChild(soft(el("span"), s.action));
+      if (s.refused) h.appendChild(el("em", "", "Refused"));
+      heads.push(put(h, top, i, i));
+    });
+    t.names.forEach(function (name, r) {
+      var still = !t.steps.some(function (_, i) { return moved(t, r, i); });
+      var many = busy(t, r), row = r + top + 1;
+      var nm = el("div", "name", name.replace(/_/g, " "));
+      nm.title = name; nm.style.setProperty("--r", row); g.appendChild(nm);
+      for (var a = 0; a < n;) {
+        var b = a, v = t.steps[a].values[r];
+        while (b + 1 < n && t.steps[b + 1].values[r] === v) b++;
+        if (v !== null) {
+          var bar = el("div", "bar" + (still ? " still" : many ? " count" : moved(t, r, a) ? " " + hues.get(v) : ""));
+          bar.appendChild(soft(el("span"), v === "" ? "(empty)" : v)); bar.title = v;
+          put(bar, row, a, b);
+          bars.push({ e: bar, a: a, b: b });
+        }
+        a = b + 1;
+      }
+    });
+    if (hit >= 0) flag = put(el("div", "flag", flagText), 1, hit, hit);
+    return { g: g, heads: heads, bars: bars, marks: marks, flag: flag, corner: corner, hit: hit, from: from };
+  }
+  function show(d, k, grow) {
+    d.heads.forEach(function (h, i) {
+      h.classList.toggle("later", i > k);
+      h.classList.toggle("now", i === k);
+      h.classList.toggle("hit", d.hit >= 0 && k >= d.hit && i >= d.from && i <= d.hit);
+    });
+    d.marks.forEach(function (m) { m.classList.toggle("off", k < d.hit); });
+    d.bars.forEach(function (b) {
+      var end = Math.min(b.b, k);
+      b.e.classList.toggle("off", b.a > k);
+      if (b.a > k) return;
+      b.e.style.gridColumnEnd = end + 3;
+      if (grow && b.b >= k && b.e.animate) {
+        var part = 100 / (end - b.a + 1);
+        b.e.animate([{ clipPath: "inset(0 " + part + "% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], { duration: 260, easing: "cubic-bezier(0.165, 0.84, 0.44, 1)" });
+      }
+    });
+  }
+
+  // Fits the texts of a track into the steps in view.
+  function view(d) {
+    var end = first + seen - 1;
+    d.corner.textContent = first ? "\u2190 " + first + " earlier" : "";
+    // A step outside the view never shows as a slice at the edge.
+    d.heads.forEach(function (h, i) { h.classList.toggle("off", i < first || i > end); });
+    d.bars.forEach(function (b) {
+      var a = Math.max(b.a, first), z = Math.min(b.b, at, end);
+      b.e.firstChild.style.maxWidth = z < a ? "" : (z - a + 1) * col - 10 + "px";
+    });
+    if (!d.flag) return;
+    // The flag sits on the step that breaks, and reaches to the side with more room.
+    var left = d.hit - first + 1, right = end - d.hit + 1, before = left >= right;
+    d.flag.classList.toggle("off", at < d.hit || left < 1 || right < 1);
+    d.flag.classList.toggle("first", !before);
+    d.flag.style.gridColumn = before ? Math.max(0, first) + 2 + " / " + (d.hit + 3) : d.hit + 2 + " / " + (Math.min(end, last) + 3);
+  }
+  function part(cls, name, text) { var e = el("span", cls); e.append(el("b", "", name + ": "), document.createTextNode(text)); return e; }
+  // Whether the second design does something else at step k.
+  function differs(k) {
+    var a = design.track, b = design.fix.track, s = a.steps[k], f = b.steps[k];
+    if (k === 0) return s.values.join("\n") !== f.values.join("\n");
+    function change(t) { return JSON.stringify(t.steps[k].values.map(function (v, r) { return v === t.steps[k - 1].values[r] ? 0 : [v]; })); }
+    return f.refused || s.sentence !== f.sentence || change(a) !== change(b);
+  }
+  function tell(node, k) {
+    var s = design.track.steps[k], fix = design.fix;
+    node.replaceChildren(el("small", "", k === 0 ? "Start" : "Step " + k + " of " + last), part("", design.label, s.sentence));
+    if (!fix || !differs(k)) return;
+    var other = fix.track.steps[k].sentence;
+    node.appendChild(part("other", fix.label, other === s.sentence ? "other values change at this step." : other));
+  }
+  // Keeps the controls in one place: the sentence always has the height of the longest one.
+  function reserve() {
+    var say = $("say"), probe = el("p", "say"), most = 0;
+    probe.setAttribute("aria-hidden", "true");
+    probe.style.cssText = "position:absolute;visibility:hidden;width:" + say.clientWidth + "px";
+    say.parentNode.appendChild(probe);
+    for (var k = 0; k <= last; k++) { tell(probe, k); most = Math.max(most, probe.offsetHeight); }
+    probe.remove();
+    say.style.minHeight = most + "px";
+  }
+
+  function go(k, grow) {
+    at = Math.max(0, Math.min(last, k));
+    tracks.forEach(function (d) { show(d, at, grow && !calm.matches); });
+    tell($("say"), at);
+    $("back").setAttribute("aria-disabled", at === 0);
+    $("next").setAttribute("aria-disabled", at === last);
+    $("jump").setAttribute("aria-disabled", at === last);
+    if (!timer) playLabel();
+    follow(grow && !calm.matches);
+  }
+  function follow(smooth) {
+    first = Math.max(0, at - seen + 1);
+    tracks.forEach(view);
+    $("scroll").scrollTo({ left: first * col, behavior: smooth ? "smooth" : "auto" });
+  }
+  function pause() {
+    clearInterval(timer); timer = 0;
+    playLabel();
+  }
+  function playLabel() {
+    var again = at === last && last > 0;
+    label($("play"), "play", again ? "Play again" : "Play", again ? "Play again from the start" : "Play the run");
+  }
+  function play() {
+    if (at === last) go(0, false);
+    if (last === 0) return;
+    label($("play"), "pause", "Pause", "Pause the run");
+    timer = setInterval(function () {
+      go(at + 1, true);
+      if (at === last) pause();
+    }, Math.max(160, Math.min(1300, 36000 / last)));
+  }
+  function toggle() { if (timer) pause(); else play(); reveal(); }
+  function step(by) { pause(); go(at + by, false); reveal(); }
+  function jump() { pause(); go(last, false); reveal(); }
+  // After a press: when no whole chart is on the screen, moves the page until the controls are at the
+  // top and a chart is under them. The steps that play by themselves do not call this.
+  function reveal() {
+    // An observer knows what is on the screen, also when this page is in the frame of another one.
+    var eye = new IntersectionObserver(function (charts) {
+      eye.disconnect();
+      var box = $("scroll"), dock = box.previousElementSibling.getBoundingClientRect();
+      if (charts.some(function (c) { return c.intersectionRect.height > c.boundingClientRect.height - 0.5 && c.boundingClientRect.top > dock.bottom - 0.5; })) return;
+      var framed = parent !== window;
+      function way(c) { return Math.abs(c.boundingClientRect.top - dock.height); }
+      // In a frame that shows the whole page the controls do not stick, so only the first chart is next to them.
+      var near = charts.reduce(function (a, b) { return !framed && way(b) < way(a) ? b : a; });
+      // The space above the chart. Controls that stick can cover it, when the chart needs that to fit.
+      var gap = framed ? 14 : Math.max(0, Math.min(14, innerHeight - dock.height - near.boundingClientRect.height));
+      // The margin moves the edge of the box, because the box itself must not scroll sideways.
+      box.style.scrollMarginTop = dock.height + gap + box.getBoundingClientRect().top - near.boundingClientRect.top + "px";
+      box.scrollIntoView({ block: "start", inline: "nearest", behavior: calm.matches ? "auto" : "smooth" });
+    });
+    tracks.forEach(function (d) { eye.observe(d.g); });
+  }
+
+  function rich(node, strong, rest) { node.replaceChildren(el("b", "", strong), document.createTextNode(rest)); }
+
+  function dots() {
+    if (!design || !design.holds) return;
+    var box = $("dots"), cols = Math.max(1, Math.floor(box.clientWidth / 12)), n = design.checked;
+    $("dotsay").textContent = (n > 6000 ? "" : (n === 1 ? "One dot for the " : "One dot for each of the ") + count(n, design.unit) + ". ") +
+      (design.unit === "search positions" ? "" : "A state is one combination of the values in the rows.");
+    $("full").hidden = $("rest").hidden = n > 6000;
+    if (n > 6000) return;
+    cols = Math.floor((box.clientWidth || 340) / 12);
+    var full = $("full"), rest = $("rest"), rows = Math.floor(n / cols);
+    full.style.cssText = "width:" + cols * 12 + "px;height:" + rows * 12 + "px";
+    rest.style.width = (n % cols) * 12 + "px";
+  }
+
+  function choose(i) {
+    pause();
+    design = page.designs[i];
+    Array.prototype.forEach.call($("designs").children, function (b, j) { b.setAttribute("aria-pressed", i === j); });
+    $("design").className = design.holds ? "holds" : "";
+    $("note").textContent = design.note; $("note").hidden = !design.note;
+    $("run").hidden = design.holds; $("dots").hidden = !design.holds;
+    if (design.holds) {
+      rich($("verdict"), "Holds.", " " + count(design.checked, design.unit) + " checked. The checker " + (design.unit === "search positions" ? "searched all the recorded calls" : "tried the whole design") +
+        ", and found no broken " + (design.future ? "promise in any run that the model counts as fair." : "rule."));
+      dots();
+      return;
+    }
+    var t = design.track, rule = design.rule;
+    last = t.steps.length - 1;
+    var from = design.ending === "loop" ? design.from + 1 : last, flag = rule;
+    if (design.ending === "loop") {
+      flag = (from === last ? "Step " + last + " can repeat" : "Steps " + from + " to " + last + " can repeat") + " forever: " + rule;
+      rich($("verdict"), "Broken", " by a loop that never ends: " + rule);
+    } else {
+      if (design.ending === "stuck") flag = rule + ". No action is possible here";
+      rich($("verdict"), "Broken", (last === 0 ? " at the start: " : " after " + plural(last, "step") + ": ") + rule);
+    }
+    var box = $("scroll");
+    box.classList.toggle("long", last > 24);
+    tracks = [draw(t, last, from, flag)];
+    var wide = el("div", "wide");
+    wide.appendChild(tracks[0].g); box.replaceChildren(wide);
+    if (design.fix) {
+      var f = design.fix.track, bad = f.steps.findIndex(function (s) { return s.broken.length > 0; });
+      var why = bad >= 0 ? f.steps[bad].broken.join(", ") : "";
+      if (bad < 0 && design.ending === "stuck" && !design.future && !design.fix.next.length) { bad = last; why = "No action is possible here"; }
+      var top = el("div", "fix " + design.fix.tone), h = el("h3");
+      h.append(document.createTextNode("The same steps on \u201c" + design.fix.label + "\u201d. Whole run: "), el("b", "", design.fix.result));
+      top.append(h, el("p", "", design.fix.says)); wide.appendChild(top);
+      tracks.push(draw(f, bad, bad, why));
+      wide.appendChild(tracks[1].g);
+    }
+    var text = $("text");
+    text.replaceChildren(el("summary", "", "Read this run as text"));
+    [design, design.fix].forEach(function (d) {
+      if (!d) return;
+      var list = el("ul");
+      d.track.text.forEach(function (line) { list.appendChild(el("li", "", line)); });
+      text.append(el("h3", "", d.label), list);
+    });
+    if (design.detail) text.append(el("h3", "", "The checker\u2019s own line, as in the terminal"), el("p", "raw", design.detail));
+    fit();
+    go(last, false);
+  }
+  // Gives the row names and the steps such widths that a whole number of steps fills the view.
+  function fit() {
+    var box = $("scroll"), css = getComputedStyle(box), room = box.clientWidth - 8;
+    var name = parseFloat(css.getPropertyValue("--least-name")), least = parseFloat(css.getPropertyValue("--least-col"));
+    seen = Math.min(last + 1, Math.max(1, Math.floor((room - name) / least)));
+    col = Math.floor((room - name) / seen);
+    box.style.setProperty("--col", col + "px");
+    box.style.setProperty("--name", room - seen * col + "px");
+    box.style.setProperty("--view", room + "px");
+    reserve();
+  }
+
+  $("title").textContent = page.title;
+  $("pick").hidden = page.designs.length < 2;
+  $("about").textContent = page.about; $("about").hidden = !page.about;
+  page.designs.forEach(function (d, i) {
+    var b = el("button", d.holds ? "good" : "bad"); b.type = "button";
+    b.append(icon(d.holds ? "good" : "bad"), el("span", "", d.label));
+    b.setAttribute("aria-label", d.label + (d.holds ? ": holds" : ": broken"));
+    b.addEventListener("click", function () { choose(i); });
+    $("designs").appendChild(b);
+  });
+  label($("back"), "back", "", "One step back"); label($("next"), "next", "", "One step forward");
+  label($("jump"), "bad", "");
+  $("jump").append(el("span", "long-label", "Jump to the break"), el("span", "short", "To the break"));
+  $("back").addEventListener("click", function () { step(-1); });
+  $("next").addEventListener("click", function () { step(1); });
+  $("jump").addEventListener("click", jump);
+  $("play").addEventListener("click", toggle);
+  document.addEventListener("keydown", function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || !design || design.holds) return;
+    var on = e.target.closest && e.target.closest("button, summary");
+    if (e.key === " " && !on) toggle();
+    else if (e.key === "ArrowRight") step(1);
+    else if (e.key === "ArrowLeft") step(-1);
+    else if (e.key === "End") jump();
+    else return;
+    e.preventDefault();
+  });
+  addEventListener("resize", function () { dots(); if (!design.holds) { fit(); follow(false); } });
+  // Someone moves the steps by hand.
+  $("scroll").addEventListener("scroll", function () {
+    var now = Math.max(0, Math.round($("scroll").scrollLeft / col));
+    if (now === first || design.holds) return;
+    first = now;
+    tracks.forEach(view);
+  });
+  $("app").hidden = false;
+  choose(0);
+})();
+</script>
+</body>
+</html>

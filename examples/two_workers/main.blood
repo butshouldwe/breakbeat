@@ -1,0 +1,39 @@
+/// Writes the two-worker page to the path given as the first argument.
+namespace two_workers
+
+const FIX: str = "All checks on"
+
+priv fn run_of(checks: Checks) -> breakbeat.Run<Checks, State, Action> fails { breakbeat.NotPlayable } {
+    breakbeat.record_told(verify.spec<Checks, State, Action>(checks), .{ name: "two workers" })?
+}
+
+pub fn page() -> str fails { breakbeat.NotPlayable } {
+    let fix = run_of(Checks {})?
+    let p = breakbeat.page("Two workers, one job", "The rule: the two workers never run the job at the same time. A claim in the shared record says which worker has the job. Ready means that a worker saw a free job, and reserves nothing. Copy 1 and copy 2 are what each worker last read from the record, kept to write back later.")
+    p.add("Look first, claim later", "A worker looks at the record first and starts later, without a second look.", run_of(Checks { claim_in_one_step: false })?.on_fix_told(FIX, fix)?)
+    p.add("Time-out frees the job", "The claim expires, and the worker may still run. This design frees the job at once.", run_of(Checks { wait_for_stop: false })?.on_fix_told(FIX, fix)?)
+    p.add("Late write goes through", "A worker can write back an old copy of the record, even when the record has changed since.", run_of(Checks { write_if_unchanged: false })?.on_fix_told(FIX, fix)?)
+    p.add(FIX, "Look and claim are one step, a timed-out claim waits for its worker to stop, and an old copy is never written back.", fix)
+    p.html()
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage: two-workers OUT.html")
+            return 2
+        }
+        std.sys.write_text(args[0], page()?)?
+        0
+    } catch {
+        breakbeat.NotPlayable { kind, why } => {
+            std.sys.Stdio.eprintln("no page: ${kind}: ${why}")
+            1
+        },
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("cannot write ${path}")
+            1
+        },
+    }
+}

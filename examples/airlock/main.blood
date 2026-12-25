@@ -1,0 +1,67 @@
+/// Writes the airlock page to the path given as the first argument.
+namespace airlock
+
+/// `Cleared` is about the past: the door has looked once. It is not a permission to open now.
+impl breakbeat.Parts for Door {
+    fn cell(x: Self) -> breakbeat.Cell {
+        breakbeat.Cell.Text(match x { .Shut => "Shut", .Cleared => "Shut, has checked", .Open => "Open" })
+    }
+}
+
+impl breakbeat.Story<State, Action> for Airlock {
+    fn step_name(_m: Self, s: State, a: Action, _after: Option<State>) -> Option<str> {
+        let (name, door) = match a { .Inner => ("inner", s.inner), .Outer => ("outer", s.outer) }
+        .Some("${name} ${match door { .Shut => "checks", .Cleared => "opens", .Open => "shuts" }}")
+    }
+    fn sentence(_m: Self, s: State, a: Action, after: Option<State>) -> Option<str> {
+        let (name, other_name, door, other) = match a {
+            .Inner => ("inner", "outer", s.inner, s.outer),
+            .Outer => ("outer", "inner", s.outer, s.inner),
+        }
+        let ok = after is .Some(_)
+        .Some(match door {
+            .Shut => if ok { "The ${name} door checks the ${other_name} door, and sees that it is not open. The ${name} door stays shut for now." } else { "The ${name} door checks, sees the ${other_name} door open, and stays shut." },
+            .Cleared => if !ok {
+                "The ${name} door looks again, sees the ${other_name} door open, and stays shut."
+            } else if other == Door.Open {
+                "The ${name} door opens because of its old check. The ${other_name} door is already open."
+            } else {
+                "The ${name} door opens."
+            },
+            .Open => "The ${name} door shuts.",
+        })
+    }
+}
+
+priv fn run_of(interlock: bool) -> breakbeat.Run<Airlock, State, Action> fails { breakbeat.NotPlayable } {
+    breakbeat.record_told(verify.spec<Airlock, State, Action>(Airlock { interlock }), .{ name: "airlock" })?
+}
+
+pub fn page() -> str fails { breakbeat.NotPlayable } {
+    let fix = run_of(true)?
+    let p = breakbeat.page("The airlock", "Two doors, and each one checks the other before it opens. The rule: both doors are never open together. \"Has checked\" is about the past: the other door may have opened since.")
+    p.add("No interlock", "Each door checks the other one first, and opens in a later step without a second look.", run_of(false)?.on_fix_told("With the interlock", fix)?)
+    p.add("With the interlock", "A door looks at the other door again at the moment it opens.", fix)
+    p.html()
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage: airlock OUT.html")
+            return 2
+        }
+        std.sys.write_text(args[0], page()?)?
+        0
+    } catch {
+        breakbeat.NotPlayable { kind, why } => {
+            std.sys.Stdio.eprintln("no page: ${kind}: ${why}")
+            1
+        },
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("cannot write ${path}")
+            1
+        },
+    }
+}

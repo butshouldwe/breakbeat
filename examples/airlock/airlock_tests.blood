@@ -1,0 +1,17 @@
+namespace airlock
+
+test "without the interlock both doors open, and with it the last step is refused" {
+    let run = run_of(false)?.on_fix_told("With the interlock", run_of(true)?)?
+    let .Broken { .. } = run.verdict else { assert false }
+    let last = run.track.steps.len() - 1
+    assert run.track.names == ["inner", "outer"]
+    assert run.track.steps[last].values[0] == .Some("Open")
+    assert run.track.steps[last].values[1] == .Some("Open")
+    let names: Vec<str> = []
+    for s in run.track.steps { names.push(s.action.clone()) }
+    assert names == ["", "inner checks", "outer checks", "inner opens", "outer opens"]
+    assert run.track.steps[1].values[0] == .Some("Shut, has checked")
+    let .Some(fix) = run.fix else { assert false }
+    assert fix.track.steps[last].refused
+    assert run_of(true)?.verdict is .Holds { .. }
+}

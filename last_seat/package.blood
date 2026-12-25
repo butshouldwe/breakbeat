@@ -1,0 +1,8 @@
+Package {
+    name: "last_seat"
+    entry: "last_seat.main"
+    deps: [
+        Dep { name: "breakbeat", source: .Path { path: "../breakbeat" } }
+        Dep { name: "verify", source: .Blood }
+    ]
+}

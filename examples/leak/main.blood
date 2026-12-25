@@ -1,0 +1,17 @@
+/// Writes the page for a promise about the future: the service keeps returning to zero held containers.
+namespace leak
+
+/// The page shows this name as the promise.
+const PROMISE: str = "held returns to zero"
+
+priv fn run_of(fixed: bool) -> breakbeat.Run<LeakModel, LeakState, LeakAct> fails { breakbeat.NotPlayable } {
+    breakbeat.record_promise(verify.spec<LeakModel, LeakState, LeakAct>(LeakModel { fixed }), .{ name: PROMISE })?
+}
+
+pub fn main() needs { std.sys.Fs } fails { breakbeat.NotPlayable, std.sys.IoError } {
+    let fix = run_of(true)?
+    let p = breakbeat.page("A container that never closes", "A service opens and closes containers. The promise: it always comes back to zero held containers. After \"rot\", the handle that closes the container no longer works.")
+    p.add("Need a live handle", "Once the handle fails, the only choice is to idle forever.", run_of(false)?.on_fix("Allow close anyway", fix)?)
+    p.add("Allow close anyway", "Close stays possible after rot, and an action that stays possible must run in the end.", fix)
+    std.sys.write_text("leak.html", p.html())?
+}

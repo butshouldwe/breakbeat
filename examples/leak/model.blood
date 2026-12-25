@@ -1,0 +1,89 @@
+namespace leak
+
+// Adapted from Blood v0.0.21, pkg/verify/liveness_tests.blood (MIT; see LICENSE).
+/// A durable container a worker opens and closes: `held` counts the containers the service still
+/// holds and `live` says whether the release path works, so a worker that rots its handle holds a
+/// container nothing can close. `[]<>(held == 0)` is the leak law a Durable-Object-style service
+/// must keep.
+@derive(Eq, Ord, Hash, Copy, breakbeat.Parts)
+pub struct LeakState {
+    pub held: u8,
+    pub live: bool,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum LeakAct { Open, Rot, Close, Idle }
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum LeakPred { NoLeak }
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum LeakLaw { Close, Open }
+
+/// The service as modelled. `fixed` is the one-line repair: closing a container does not need the
+/// release path that a rotted handle already lost.
+@derive(Copy)
+pub struct LeakModel { pub fixed: bool }
+
+impl verify.Named<LeakAct> for LeakModel {
+    fn action_name(_m: Self, a: LeakAct) -> str {
+        match (a) {
+            LeakAct.Open => "open",
+            LeakAct.Rot => "rot",
+            LeakAct.Close => "close",
+            LeakAct.Idle => "idle",
+        }
+    }
+}
+
+impl verify.Model<LeakState, LeakAct> for LeakModel {
+    fn init(_m: Self, mut out: Vec<LeakState>) {
+        out.push(LeakState { held: 0u8, live: true })
+    }
+    fn actions(m: Self, s: LeakState, mut out: Vec<LeakAct>) {
+        if s.held == 0u8 { out.push(LeakAct.Open) }
+        if s.live && s.held == 1u8 { out.push(LeakAct.Rot) }
+        if s.held == 1u8 && (s.live || m.fixed) { out.push(LeakAct.Close) }
+        out.push(LeakAct.Idle)
+    }
+    fn step(m: Self, s: LeakState, a: LeakAct) -> Option<LeakState> {
+        match (a) {
+            LeakAct.Open => Option.Some { value: LeakState { held: 1u8, live: s.live } },
+            LeakAct.Rot => Option.Some { value: LeakState { held: s.held, live: false } },
+            LeakAct.Close => Option.Some { value: LeakState { held: 0u8, live: true } },
+            LeakAct.Idle => Option.Some { value: LeakState { held: s.held, live: s.live } },
+        }
+    }
+    fn check(_m: Self, s: LeakState, mut broken: Vec<verify.FailureId>) {
+        if s.held > 1u8 {
+            broken.push(verify.FailureId.invariant("held", verify.FailureKind.Custom("counted-twice")))
+        }
+    }
+}
+
+impl verify.Temporal<LeakState, LeakAct, LeakPred, LeakLaw> for LeakModel {
+    fn law(_m: Self, a: LeakAct) -> Option<LeakLaw> {
+        match (a) {
+            LeakAct.Close => Option.Some(LeakLaw.Close),
+            LeakAct.Open => Option.Some(LeakLaw.Open),
+            LeakAct.Rot => Option<LeakLaw>.None,
+            LeakAct.Idle => Option<LeakLaw>.None,
+        }
+    }
+    fn law_bit(_m: Self, law: LeakLaw) -> u8 {
+        match (law) {
+            LeakLaw.Close => 0u8,
+            LeakLaw.Open => 1u8,
+        }
+    }
+    fn holds(_m: Self, p: LeakPred, s: LeakState) -> bool {
+        match (p) {
+            LeakPred.NoLeak => s.held == 0u8,
+        }
+    }
+    fn properties(_m: Self, mut props: Vec<verify.Property<LeakPred>>, mut fair: Vec<verify.Fairness<LeakLaw>>) {
+        props.push(verify.Property.AlwaysEventually { pred: LeakPred.NoLeak })
+        fair.push(verify.Fairness.Weak { law: LeakLaw.Close })
+        fair.push(verify.Fairness.Weak { law: LeakLaw.Open })
+    }
+}

@@ -1,0 +1,25 @@
+name: Feature request
+description: Something that Breakbeat cannot do yet
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What do you want to show or do, and what stops you today? A small model helps.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: If it puts something new on a page, say where it comes from in the checker's result. A page shows only what the checker found.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send this
+      options:
+        - label: I searched the existing issues.
+          required: true
+        - label: I read "What it cannot do" in the README.
+          required: true

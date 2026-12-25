@@ -1,0 +1,60 @@
+namespace breakbeat
+
+@derive(Copy, Eq, Hash, breakbeat.Parts)
+enum Phase { Idle, Since(u64), Both { at: u64, ok: bool } }
+
+@derive(Copy, Eq, Hash, breakbeat.Parts)
+struct Inner { n: i32, phase: Phase }
+
+@derive(breakbeat.Parts)
+struct Wide {
+    phase: Phase,
+    since: Phase,
+    both: Phase,
+    pair: [Phase; 2],
+    tup: (u64, bool),
+    inner: Inner,
+    list: Vec<Inner>,
+    maybe: Option<u64>,
+    nested: Option<Option<u64>>,
+    text: str,
+    ages: Map<str, u64>,
+    seen: Set<u64>,
+}
+
+test "derived parts keep every field, case and payload" {
+    let ages: Map<str, u64> = Map.new()
+    ages.insert("ada", 36)
+    let seen: Set<u64> = Set.new()
+    seen.insert(9)
+    let w = Wide {
+        phase: .Idle,
+        since: .Since(3),
+        both: .Both { at: 4, ok: true },
+        pair: [.Idle, .Since(1)],
+        tup: (7, false),
+        inner: Inner { n: -2, phase: .Idle },
+        list: [Inner { n: 5, phase: .Since(6) }],
+        maybe: .None,
+        nested: .Some(.None),
+        text: "a, \"b\"",
+        ages,
+        seen,
+    }
+    let .Fields(fields) = Parts.cell(w) else { assert false }
+    let got: Vec<str> = []
+    for f in fields { got.push("${f.name}=${f.cell.text()}") }
+    assert got.len() == 12
+    assert got[0] == "phase=Idle"
+    assert got[1] == "since=Since(3)"
+    assert got[2] == "both=Both(at 4, ok true)"
+    assert got[3] == "pair=[Idle, Since(1)]"
+    assert got[4] == "tup=[7, false]"
+    assert got[5] == "inner={n: -2, phase: Idle}"
+    assert got[6] == "list=[{n: 5, phase: Since(6)}]"
+    assert got[7] == "maybe=None"
+    assert got[8] == "nested=Some(None)"
+    assert got[9] == "text=a, \"b\""
+    assert got[10] == "ages={ada: 36}"
+    assert got[11] == "seen=[9]"
+}

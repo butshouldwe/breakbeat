@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security report
+    url: https://github.com/butshouldwe/breakbeat/security/advisories/new
+    about: Report a vulnerability privately, not in a public issue.
+  - name: The Blood project
+    url: https://github.com/anomalyco/blood
+    about: For problems and questions about the Blood language, its tools or its verify package.

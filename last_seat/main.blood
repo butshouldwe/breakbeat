@@ -1,0 +1,70 @@
+/// Two buyers, one seat left. The rule: the seat is never sold twice.
+namespace last_seat
+
+@derive(Copy, Eq, Hash, breakbeat.Parts)
+enum Buyer { Waiting, SawFreeSeat, HasTicket }
+
+/// Each field is a row on the page.
+@derive(Copy, Eq, Hash, breakbeat.Parts)
+struct State { ann: Buyer, bob: Buyer, tickets_sold: u64 }
+
+@derive(Copy, Eq)
+enum Action { AnnLooks, BobLooks, AnnPays, BobPays }
+
+/// The model. `check_on_pay` is the fix: look again at the moment of payment.
+@derive(Copy)
+struct Shop { check_on_pay: bool }
+
+/// The names of the steps.
+impl verify.Named<Action> for Shop {
+    fn action_name(_m: Self, a: Action) -> str {
+        match a {
+            .AnnLooks => "Ann looks",
+            .BobLooks => "Bob looks",
+            .AnnPays => "Ann pays",
+            .BobPays => "Bob pays",
+        }
+    }
+}
+
+/// The state after `a`, or `None` when `a` is not allowed in `s`.
+fn next(m: Shop, s: State, a: Action) -> Option<State> {
+    let ann = a is .AnnLooks | .AnnPays
+    let buyer = if ann { s.ann } else { s.bob }
+    if a is .AnnLooks | .BobLooks {
+        if buyer != Buyer.Waiting || s.tickets_sold > 0 { return .None }
+        return .Some(if ann { State { ann: .SawFreeSeat, ..s } } else { State { bob: .SawFreeSeat, ..s } })
+    }
+    if buyer != Buyer.SawFreeSeat { return .None }
+    if m.check_on_pay && s.tickets_sold > 0 { return .None }
+    let sold = State { tickets_sold: s.tickets_sold + 1, ..s }
+    .Some(if ann { State { ann: .HasTicket, ..sold } } else { State { bob: .HasTicket, ..sold } })
+}
+
+impl verify.Model<State, Action> for Shop {
+    fn init(_m: Self, mut out: Vec<State>) {
+        out.push(State { ann: .Waiting, bob: .Waiting, tickets_sold: 0 })
+    }
+    fn actions(m: Self, s: State, mut out: Vec<Action>) {
+        let all: [Action; 4] = [.AnnLooks, .BobLooks, .AnnPays, .BobPays]
+        for a in all {
+            if next(m, s, a) is .Some(_) { out.push(a) }
+        }
+    }
+    fn step(m: Self, s: State, a: Action) -> Option<State> { next(m, s, a) }
+    fn check(_m: Self, s: State, mut broken: Vec<verify.FailureId>) {
+        // The page shows both parts: "last seat: sold twice".
+        if s.tickets_sold > 1 { broken.push(verify.FailureId.invariant("last seat", verify.FailureKind.Custom("sold twice"))) }
+    }
+}
+
+pub fn main() needs { std.sys.Fs } fails { breakbeat.NotPlayable, std.sys.IoError } {
+    // `record` checks a design, and keeps the answer together with the design.
+    let bad = breakbeat.record(verify.spec<Shop, State, Action>(Shop { check_on_pay: false }), .{ name: "tickets" })?
+    let fix = breakbeat.record(verify.spec<Shop, State, Action>(Shop { check_on_pay: true }), .{ name: "tickets" })?
+    let p = breakbeat.page("The last seat", "Two buyers, one seat left. The rule: the seat is never sold twice.")
+    // `on_fix` plays the failing steps on the second design too.
+    p.add("Pay without a second look", "Each buyer looks first and pays later.", bad.on_fix("Check again on payment", fix)?)
+    p.add("Check again on payment", "A payment goes through only while the seat is free.", fix)
+    std.sys.write_text("last_seat.html", p.html())?
+}

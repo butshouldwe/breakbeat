@@ -1,0 +1,335 @@
+/// One web page from any number of runs. The page is one file: no request leaves it.
+namespace breakbeat
+
+@derive(std.Json)
+priv struct StepData {
+    action: str,
+    refused: bool,
+    broken: Vec<str>,
+    sentence: str,
+    values: Vec<Option<str>>,
+}
+
+@derive(std.Json)
+priv struct TrackData {
+    names: Vec<str>,
+    steps: Vec<StepData>,
+    /// The same run as text, one line for each step.
+    text: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct ExtraData {
+    action: str,
+    after: Vec<u64>,
+}
+
+/// `result`, `tone` and `says` are the comparison in words.
+@derive(std.Json)
+priv struct FixData {
+    label: str,
+    track: TrackData,
+    next: Vec<str>,
+    extra: Vec<ExtraData>,
+    result: str,
+    /// "bad", "good", or "open": the page cannot tell.
+    tone: str,
+    says: str,
+}
+
+@derive(std.Json)
+priv struct DesignData {
+    label: str,
+    note: str,
+    holds: bool,
+    checked: u64,
+    unit: str,
+    future: bool,
+    rule: str,
+    detail: str,
+    ending: str,
+    from: u64,
+    track: TrackData,
+    fix: Option<FixData>,
+}
+
+@derive(std.Json)
+priv struct PageData {
+    title: str,
+    about: str,
+    designs: Vec<DesignData>,
+}
+
+/// A page under construction: a title, one line about it, and a button for each design.
+pub struct Page {
+    priv data: PageData,
+}
+
+/// A page with no designs yet. `about` may be empty.
+pub fn page(title: str, about: str) -> Page {
+    Page { data: PageData { title: title.clone(), about: about.clone(), designs: [] } }
+}
+
+/// Adds one design. `label` goes on its button, `note` under its verdict (it may be empty). The
+/// first design added is the one that a visitor sees first.
+pub fn Page.add<M, S, A>(mut p: Page, label: str, note: str, run: Run<M, S, A>) {
+    let base = DesignData {
+        label: label.clone(),
+        note: note.clone(),
+        holds: false,
+        checked: 0,
+        unit: "",
+        future: false,
+        rule: "",
+        detail: "",
+        ending: "",
+        from: 0,
+        track: track_data(run.track),
+        fix: .None,
+    }
+    match run.verdict {
+        .Holds { checked, unit, future } => {
+            base.holds = true
+            base.checked = checked
+            base.unit = unit.clone()
+            base.future = future
+        },
+        .Broken { rule, detail, ending, future } => {
+            base.future = future
+            base.rule = rule.clone()
+            base.detail = detail.clone()
+            match ending {
+                .Rule => { base.ending = "rule" },
+                .Stuck => { base.ending = "stuck" },
+                .Loop { from } => {
+                    base.ending = "loop"
+                    base.from = from
+                },
+            }
+        },
+    }
+    if run.fix is .Some(f) {
+        let extra: Vec<ExtraData> = []
+        for e in f.extra { extra.push(ExtraData { action: e.action.clone(), after: e.after.clone() }) }
+        let second = FixData { label: f.label.clone(), track: track_data(f.track), next: f.next.clone(), extra, result: "", tone: "", says: "" }
+        let words = compare(base, second, f.verdict)
+        base.fix = .Some(FixData { result: words.result, tone: words.tone, says: words.says, ..second })
+    }
+    p.data.designs.push(base)
+}
+
+priv fn track_data(t: Track) -> TrackData {
+    let steps: Vec<StepData> = []
+    for s in t.steps {
+        steps.push(StepData {
+            action: s.action.clone(),
+            refused: s.refused,
+            broken: s.broken.clone(),
+            sentence: s.sentence.clone(),
+            values: s.values.clone(),
+        })
+    }
+    TrackData { names: t.names.clone(), steps, text: text_lines(t) }
+}
+
+priv const ALONE: str = "These steps alone do not show whether this design keeps the promise."
+
+/// What the rows can show when the end that breaks the failing design breaks no rule here. A `Parts`
+/// that someone wrote by hand can hide a value, and this design can have more rows.
+priv const SAME_END: str = "The rows of the failing run end with the same values here, and this design\u{2019}s own rules find nothing wrong with them. So the two designs do not check the same rule, or they differ in a value that the failing run does not show."
+
+priv struct Compared {
+    result: str,
+    tone: str,
+    says: str,
+}
+
+/// What the failing steps show on the second design, and no more. What it says about the whole design
+/// comes from `verdict`, the checker's own for the model that these steps play on.
+priv fn compare(d: DesignData, f: FixData, verdict: Verdict) -> Compared {
+    let refused: Vec<u64> = []
+    let first_bad: Option<u64> = .None
+    for i in 0..f.track.steps.len() {
+        if f.track.steps[i].refused { refused.push(i) }
+        if first_bad is .None && f.track.steps[i].broken.len() > 0 { first_bad = .Some(i) }
+    }
+    let last = f.track.steps.len() - 1
+    if first_bad is .Some(k) {
+        let at = if k == 0 { "The starting state" } else { "Step ${k}" }
+        return Compared { result: "broken too", tone: "bad", says: "${at} breaks a rule here as well: ${std.text.join(f.track.steps[k].broken, ", ")}." }
+    }
+    let blocked = refused_words(refused)
+    let proof = proof_words(d, verdict)
+    // Then the proof is no answer to the rule that the failing design breaks.
+    let same = d.ending == "rule" && d.track.steps[last].broken.len() > 0 && verdict is .Holds { .. } && ends_alike(d.track, f.track)
+    let (result, says): (str, str) = match d.ending {
+        "stuck" => {
+            // A run that must stop somewhere may stop here on a design that keeps the promise.
+            if f.next.len() == 0 && !d.future {
+                return Compared { result: "stuck here too", tone: "bad", says: "After these steps, no action is possible in this design either." }
+            }
+            if f.next.len() == 0 {
+                (blocked, "After these steps, no action is possible in this design either. ${ALONE}")
+            } else { (
+                if refused.len() == 0 { "not stuck after these steps" } else { "${blocked}, and not stuck at the end" },
+                "After these steps, this design can still go on: ${quoted(f.next)}.",
+            ) }
+        },
+        "loop" => {
+            let how = if refused.len() > 0 { blocked } else if last == 1 { "the step is possible here too" } else { "all ${last} steps are possible here too" }
+            (how, "${extra_words(f.extra, d.from, last)} ${ALONE}")
+        },
+        // A fault that `check` cannot see, such as a wrong symmetry.
+        _ => if d.track.steps[last].broken.len() == 0 {
+            (blocked, "These steps alone cannot show this fault.")
+        } else if same {
+            ("${blocked}, same values at the end", SAME_END.clone())
+        } else {
+            ("${blocked}, no rule broken", "")
+        },
+    }
+    Compared { result, tone: if same { "open" } else { proof.tone }, says: if says == "" { proof.says } else { "${says} ${proof.says}" } }
+}
+
+/// Whether each row of `a` is also in `b`, with the same value after the last step.
+priv fn ends_alike(a: TrackData, b: TrackData) -> bool {
+    let x = a.steps[a.steps.len() - 1].values
+    let y = b.steps[b.steps.len() - 1].values
+    for i in 0..a.names.len() {
+        let found = false
+        for k in 0..b.names.len() {
+            if b.names[k] == a.names[i] && y[k] == x[i] { found = true }
+        }
+        if !found { return false }
+    }
+    true
+}
+
+priv struct ProofWords {
+    tone: str,
+    says: str,
+}
+
+/// What the checker decided about the second design, as an answer to how `d` breaks. A proof does not
+/// say which rules the model checks, so the words are only that no rule or promise of its own broke.
+priv fn proof_words(d: DesignData, verdict: Verdict) -> ProofWords {
+    match verdict {
+        .Broken { rule, .. } => ProofWords { tone: "bad", says: "The checker broke this design too: ${rule}." },
+        .Holds { checked, unit, future } => {
+            // A proof of the rules says nothing about a promise, and the other way round.
+            if future != d.future {
+                let what = if d.future { "this promise" } else { "this rule" }
+                return ProofWords { tone: "open", says: "The checker has a proof for this design, but not for ${what}." }
+            }
+            let reach = proof_reach(checked, unit, if future { "found no broken promise in any run that the model counts as fair" } else { "found no broken rule" })
+            if d.ending == "stuck" && !d.future {
+                return ProofWords { tone: "open", says: "${reach} The proof does not record whether the checker looked for dead ends." }
+            }
+            ProofWords { tone: "good", says: reach }
+        },
+    }
+}
+
+/// How far a proof reaches, what it found, and what its number counts.
+priv fn proof_reach(checked: u64, unit: str, found: str) -> str {
+    let count = "${with_commas(checked)} ${counted(unit, checked)}"
+    // This search puts recorded calls in order. It does not walk the whole design.
+    if unit == "search positions" {
+        return "The checker searched all the recorded calls (${count}), not only these steps, and ${found}. A search position is a state, with the calls put in order so far."
+    }
+    let group = if unit == "groups of equivalent states" { " The checker tries one state for each group." } else { "" }
+    "The checker tried the whole design (${count}), not only these steps, and ${found}. A state is one combination of the values in the rows.${group}"
+}
+
+/// 2315 as "2,315", the way the page writes its counts.
+priv fn with_commas(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let rest = n % 1000
+    let zeros = if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }
+    "${with_commas(n / 1000)},${zeros}${rest}"
+}
+
+priv fn counted(unit: str, n: u64) -> str {
+    if n != 1 { return unit.clone() }
+    match unit { "states" => "state", "groups of equivalent states" => "group of equivalent states", _ => "search position" }
+}
+
+priv fn refused_words(steps: Vec<u64>) -> str {
+    if steps.len() == 0 { return "no step refused" }
+    if steps.len() == 1 { return "step ${steps[0]} refused" }
+    if steps.len() > 4 { return "${steps.len()} steps refused" }
+    let names: Vec<str> = []
+    for s in steps { names.push("$s") }
+    "steps ${listed(names)} refused"
+}
+
+priv fn extra_words(extra: Vec<ExtraData>, from: u64, last: u64) -> str {
+    if extra.len() == 0 { return "Inside the loop, this design allows no action that the failing design does not allow." }
+    let all: Vec<str> = []
+    let some: Vec<str> = []
+    for e in extra {
+        if e.after.len() == last - from + 1 { all.push(e.action.clone()) } else {
+            let at: Vec<str> = []
+            for n in e.after { at.push("$n") }
+            some.push("\u{201c}${e.action}\u{201d} (after step ${listed(at)})")
+        }
+    }
+    let parts: Vec<str> = []
+    if all.len() > 0 { parts.push(quoted(all)) }
+    if some.len() > 0 { parts.push(listed(some)) }
+    "Inside the loop, this design also allows ${std.text.join(parts, ", and ")}. The failing design does not."
+}
+
+priv fn quoted(names: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for n in names { out.push("\u{201c}${n}\u{201d}") }
+    listed(out)
+}
+
+priv fn listed(names: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0..names.len() {
+        if i > 0 { out.push(if i + 1 == names.len() { " and " } else { ", " }) }
+        out.push(names[i])
+    }
+    out
+}
+
+/// JSON that is safe inside a `<script>` element: `<`, `>` and `&` only occur inside strings, so
+/// writing them as escapes changes no value.
+priv fn script_json(d: PageData) -> str {
+    std.json.encode(d).replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+}
+
+priv fn html_text(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+/// The finished page. The player needs a design to show, so a page without one only says that.
+pub fn Page.html(p: Page) -> str {
+    let out: str = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+    out.push("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
+    // The browser itself refuses any request from this page.
+    out.push("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">\n")
+    out.push("<title>${html_text(p.data.title)}</title>\n<style>")
+    out.push(THEME)
+    out.push(STYLE)
+    out.push("</style>\n</head>\n<body>")
+    let empty = p.data.designs.len() == 0
+    if empty {
+        out.push("\n<main>\n<h1>${html_text(p.data.title)}</h1>\n")
+        if p.data.about != "" { out.push("<p class=\"about\">${html_text(p.data.about)}</p>\n") }
+        out.push("<p>This page has no design yet.</p>\n")
+    } else {
+        out.push(BODY)
+    }
+    out.push("<footer><p><a href=\"${html_text(HOME_URL)}\" target=\"_blank\" rel=\"noopener\">Made with ${html_text(DISPLAY_NAME)}</a>. Every step, value and count comes from the checker.</p></footer>\n</main>\n")
+    if empty {
+        out.push("</body>\n</html>\n")
+        return out
+    }
+    out.push("<script type=\"application/json\" id=\"data\">${script_json(p.data)}</script>\n<script>")
+    out.push(PLAYER)
+    out.push("</script>\n</body>\n</html>\n")
+    out
+}

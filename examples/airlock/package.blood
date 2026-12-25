@@ -1,0 +1,7 @@
+Package {
+    name: "airlock"
+    deps: [
+        Dep { name: "breakbeat", source: .Path { path: "../../breakbeat" } }
+        Dep { name: "verify", source: .Blood }
+    ]
+}

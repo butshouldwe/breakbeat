@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The browser itself refuses every request except the replay in the frame. `file:` is for a copy opened from disk. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src 'self' file:; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Breakbeat: play a race condition step by step</title>
+<meta name="description" content="Breakbeat turns a failing run from Blood's checker into a web page that you can play. Watch two buyers go for the last free seat, then make a replay of your own.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Breakbeat">
+<meta property="og:title" content="Breakbeat: play a race condition step by step">
+<meta property="og:description" content="Breakbeat turns a failing run from Blood's checker into a web page that you can play.">
+<meta property="og:url" content="https://butshouldwe.com/breakbeat/">
+<meta property="og:image" content="https://butshouldwe.com/breakbeat/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A Breakbeat replay of two buyers and one free seat, stopped at the step that breaks the rule.">
+<meta name="twitter:card" content="summary_large_image">
+<!-- The same file is also served under www. This is the address to keep. -->
+<link rel="canonical" href="https://butshouldwe.com/breakbeat/">
+<!-- Without this, a browser asks the server for /favicon.ico. -->
+<link rel="icon" href="data:,">
+<style>
+/* The theme of the replay pages, from breakbeat/theme.blood. checks/front.sh compares the two. */
+:root {
+  color-scheme: light dark;
+  --font: "Avenir Next", Avenir, "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bg: #ffffff;
+  --panel: #f1f4f9;
+  --line: #d3dae6;
+  --ink: #141b2d;
+  --soft: #4b5670;
+  --still: #e3e8f1;
+  --still-ink: #46516b;
+  --break: #cf2417;
+  --break-ink: #ffffff;
+  --break-wash: #fde7e4;
+  --hold: #0b7a55;
+  --v1: #2647d8; --v1-ink: #ffffff;
+  --v2: #ffbf3c; --v2-ink: #2b1d00;
+  --v3: #0f7d8c; --v3-ink: #ffffff;
+  --v4: #8a3fc4; --v4-ink: #ffffff;
+  --v5: #a7d65c; --v5-ink: #16240a;
+  --v6: #f59ac4; --v6-ink: #3b0820;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #10141f;
+    --panel: #1a2030;
+    --line: #333d54;
+    --ink: #eef2fb;
+    --soft: #aab5cd;
+    --still: #283045;
+    --still-ink: #bcc6dc;
+    --break: #ff6a57;
+    --break-ink: #2a0500;
+    --break-wash: #43201f;
+    --hold: #4fd6a2;
+    --v1: #7f9bff; --v1-ink: #0a1440;
+    --v2: #ffc857; --v2-ink: #2b1d00;
+    --v3: #4cc4d2; --v3-ink: #03262b;
+    --v4: #c99af0; --v4-ink: #2a0a45;
+    --v5: #b4de72; --v5-ink: #16240a;
+    --v6: #f7a8cc; --v6-ink: #3b0820;
+  }
+}
+/* The top of the page takes the yellow of the replay. In the dark, the same pair is turned around. */
+:root { --stage: var(--v2); --stage-ink: var(--v2-ink); --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+@media (prefers-color-scheme: dark) { :root { --stage: var(--v2-ink); --stage-ink: var(--v2); } }
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 1.0625rem/1.55 var(--font); }
+h1, h2, p, ul, ol, pre { margin: 0; padding: 0; }
+h1, h2, p, li, code, pre { overflow-wrap: anywhere; }
+h1, h2 { font-weight: 700; letter-spacing: -0.02em; text-wrap: balance; }
+p, li { text-wrap: pretty; }
+a { color: inherit; text-underline-offset: 3px; }
+a:focus-visible, summary:focus-visible { outline: 3px solid var(--v1); outline-offset: 3px; border-radius: 4px; }
+code, pre { font-family: var(--mono); font-size: .9em; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 0 28px; }
+
+.stage { background: var(--stage); color: var(--stage-ink); }
+.stage .wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px 40px; padding-top: 28px; padding-bottom: 28px; }
+h1 { font-size: clamp(2.125rem, 1.3rem + 2.6vw, 3.25rem); line-height: 1.04; }
+.intro p { margin-top: 16px; max-width: 62ch; }
+.go { display: flex; flex-wrap: wrap; gap: 10px 24px; }
+.go a { display: inline-flex; align-items: center; min-height: 48px; font-weight: 600; }
+.go .button { padding: 8px 18px; border-radius: 10px; background: var(--stage-ink); color: var(--stage); text-decoration: none; }
+
+/* The frame is as tall as the replay in it, so that the page has one scrollbar. The script sets the
+   exact height when the browser lets it look inside. These heights are for a copy opened from disk. */
+.replay { display: block; width: 100%; height: 1400px; border: 0; border-radius: 12px; background: var(--bg); }
+
+.row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px 40px; padding-top: 64px; }
+h2 { font-size: 1.625rem; line-height: 1.15; }
+
+/* Each link is a bar, as in the chart of a replay. */
+.more { list-style: none; display: grid; gap: 10px; }
+.more li { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 6px 20px; align-items: center; }
+.more a { display: flex; align-items: center; min-height: 54px; padding: 8px 16px; border-radius: 8px; font-weight: 600; line-height: 1.25; text-decoration-thickness: 1px; }
+.v1 { background: var(--v1); color: var(--v1-ink); }
+.v3 { background: var(--v3); color: var(--v3-ink); }
+.v4 { background: var(--v4); color: var(--v4-ink); }
+@media (hover: hover) { .more a:hover, .go a:hover { text-decoration: underline 3px; } }
+
+.body { max-width: 780px; }
+.body > * + * { margin-top: 18px; }
+.steps { padding-left: 1.5em; }
+.steps li + li { margin-top: 18px; }
+.steps li p { margin-top: 10px; }
+.steps li::marker { font-weight: 700; }
+pre { display: grid; margin-top: 10px; padding: 14px 16px; border-radius: 8px; background: var(--panel); line-height: 1.6; white-space: pre-wrap; }
+/* A line that wraps stays apart from the next line. */
+pre > span { padding-left: 2ch; text-indent: -2ch; }
+/* An option and its value move to the next line together. */
+.whole { white-space: nowrap; }
+[data-excerpt] { font-size: .8125em; }
+/* An empty line of the code keeps its height. */
+[data-excerpt] > span:empty { min-height: 1.6em; }
+[data-excerpt] > span { padding-left: 8ch; text-indent: -8ch; }
+/* No `display` here: another value than the browser's own takes the triangle away. */
+summary { width: fit-content; min-height: 44px; padding: 9px 0; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.facts { list-style: none; }
+.facts li { padding: 12px 0; border-top: 1px solid var(--line); }
+.facts li:last-child { border-bottom: 1px solid var(--line); }
+.facts li + li { margin: 0; }
+footer.wrap { padding-top: 40px; padding-bottom: 48px; color: var(--soft); }
+
+@media (max-width: 816px) { .replay { height: 1290px; } }
+@media (max-width: 760px) {
+  body { font-size: 1rem; }
+  .wrap { padding: 0 16px; }
+  .stage .wrap { gap: 14px; padding-top: 16px; padding-bottom: 16px; }
+  .intro p { margin-top: 10px; line-height: 1.5; }
+  .replay { width: calc(100% + 32px); margin: 0 -16px; border-radius: 0; }
+  .row { padding-top: 48px; }
+  .more { gap: 20px; }
+  .more li { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 480px) {
+  .replay { height: 1490px; }
+  /* The address in the first command fits on one line. */
+  pre { padding: 12px; font-size: .78em; }
+  [data-excerpt] { font-size: .75em; }
+}
+@media (max-width: 380px) { .replay { height: 1590px; } }
+@media (max-width: 350px) { .replay { height: 1680px; } }
+@media (min-width: 1000px) { .row { grid-template-columns: 240px minmax(0, 1fr); } }
+/* 760px is the widest frame in which the replay keeps its compact layout. */
+@media (min-width: 1200px) {
+  .stage .wrap { grid-template-columns: minmax(0, 1fr) 760px; grid-template-rows: auto 1fr; }
+  .replay { grid-area: 1 / 2 / 3 / 3; }
+  .go { position: sticky; top: 28px; align-self: start; }
+  h1 { font-size: 3rem; }
+  .replay { height: 1290px; }
+}
+</style>
+<noscript><style>.replay { height: 130px !important; }</style></noscript>
+</head>
+<body>
+<header class="stage">
+<div class="wrap">
+<div class="intro">
+<h1>Breakbeat plays a race condition step by step</h1>
+<p>Some bugs need an unlucky order of events. You write a small model of your system in Blood, a programming language, and its checker tries every order. When one breaks a rule, Breakbeat makes it a web page you can play. Breakbeat does not read your real code.</p>
+<p>Here, two people want the last free seat. Press “Play again”, then try the design with the fix.</p>
+</div>
+<iframe class="replay" id="replay" src="last_seat.html" title="Replay: The last seat"></iframe>
+<p class="go"><a class="button" href="#add">Make your own replay</a> <a href="last_seat.html">Open this replay on its own page</a></p>
+</div>
+</header>
+<main class="wrap">
+<section class="row" aria-labelledby="more">
+<h2 id="more">More bugs to play</h2>
+<ul class="more">
+<li><a class="v1" href="two-workers.html">Two workers, one job</a><p>Both workers see that the job is free, and both start it.</p></li>
+<li><a class="v3" href="airlock.html">The airlock</a><p>Each door checks that the other one is shut, then opens when that check is out of date.</p></li>
+<li><a class="v4" href="leak.html">A container that never closes</a><p>A service loses the handle that closes its container, so the container stays open forever.</p></li>
+</ul>
+</section>
+<section class="row" aria-labelledby="add">
+<h2 id="add">Make your own replay</h2>
+<div class="body">
+<p><strong>No model yet?</strong> Go to <a href="https://github.com/butshouldwe/breakbeat#your-first-page">Your first page</a> in the README. It starts with an empty folder and ends with the replay at the top of this page.</p>
+<p>A model is a short program. It says what the state is, which actions can change it, and which rule must never break. This is the whole model of the two buyers and the seat:</p>
+<details><summary>Show the model of The last seat</summary>
+<pre data-excerpt><span>/// Two buyers, one seat left. The rule: the seat is never sold twice.</span>
+<span>namespace last_seat</span>
+<span></span>
+<span>@derive(Copy, Eq, Hash, breakbeat.Parts)</span>
+<span>enum Buyer { Waiting, SawFreeSeat, HasTicket }</span>
+<span></span>
+<span>/// Each field is a row on the page.</span>
+<span>@derive(Copy, Eq, Hash, breakbeat.Parts)</span>
+<span>struct State { ann: Buyer, bob: Buyer, tickets_sold: u64 }</span>
+<span></span>
+<span>@derive(Copy, Eq)</span>
+<span>enum Action { AnnLooks, BobLooks, AnnPays, BobPays }</span>
+<span></span>
+<span>/// The model. `check_on_pay` is the fix: look again at the moment of payment.</span>
+<span>@derive(Copy)</span>
+<span>struct Shop { check_on_pay: bool }</span>
+<span></span>
+<span>/// The names of the steps.</span>
+<span>impl verify.Named&lt;Action&gt; for Shop {</span>
+<span>    fn action_name(_m: Self, a: Action) -&gt; str {</span>
+<span>        match a {</span>
+<span>            .AnnLooks =&gt; "Ann looks",</span>
+<span>            .BobLooks =&gt; "Bob looks",</span>
+<span>            .AnnPays =&gt; "Ann pays",</span>
+<span>            .BobPays =&gt; "Bob pays",</span>
+<span>        }</span>
+<span>    }</span>
+<span>}</span>
+<span></span>
+<span>/// The state after `a`, or `None` when `a` is not allowed in `s`.</span>
+<span>fn next(m: Shop, s: State, a: Action) -&gt; Option&lt;State&gt; {</span>
+<span>    let ann = a is .AnnLooks | .AnnPays</span>
+<span>    let buyer = if ann { s.ann } else { s.bob }</span>
+<span>    if a is .AnnLooks | .BobLooks {</span>
+<span>        if buyer != Buyer.Waiting || s.tickets_sold &gt; 0 { return .None }</span>
+<span>        return .Some(if ann { State { ann: .SawFreeSeat, ..s } } else { State { bob: .SawFreeSeat, ..s } })</span>
+<span>    }</span>
+<span>    if buyer != Buyer.SawFreeSeat { return .None }</span>
+<span>    if m.check_on_pay &amp;&amp; s.tickets_sold &gt; 0 { return .None }</span>
+<span>    let sold = State { tickets_sold: s.tickets_sold + 1, ..s }</span>
+<span>    .Some(if ann { State { ann: .HasTicket, ..sold } } else { State { bob: .HasTicket, ..sold } })</span>
+<span>}</span>
+<span></span>
+<span>impl verify.Model&lt;State, Action&gt; for Shop {</span>
+<span>    fn init(_m: Self, mut out: Vec&lt;State&gt;) {</span>
+<span>        out.push(State { ann: .Waiting, bob: .Waiting, tickets_sold: 0 })</span>
+<span>    }</span>
+<span>    fn actions(m: Self, s: State, mut out: Vec&lt;Action&gt;) {</span>
+<span>        let all: [Action; 4] = [.AnnLooks, .BobLooks, .AnnPays, .BobPays]</span>
+<span>        for a in all {</span>
+<span>            if next(m, s, a) is .Some(_) { out.push(a) }</span>
+<span>        }</span>
+<span>    }</span>
+<span>    fn step(m: Self, s: State, a: Action) -&gt; Option&lt;State&gt; { next(m, s, a) }</span>
+<span>    fn check(_m: Self, s: State, mut broken: Vec&lt;verify.FailureId&gt;) {</span>
+<span>        // The page shows both parts: "last seat: sold twice".</span>
+<span>        if s.tickets_sold &gt; 1 { broken.push(verify.FailureId.invariant("last seat", verify.FailureKind.Custom("sold twice"))) }</span>
+<span>    }</span>
+<span>}</span>
+</pre></details>
+<p><strong>You have a model in Blood?</strong> Follow these steps. You need <a href="https://github.com/anomalyco/blood">Blood</a> v0.0.22, Git, and Clang 16 or newer.</p>
+<ol class="steps">
+<li>In the folder of your package, run these commands. The first one pins Blood v0.0.22 for the package. Skip the last one if the package already has <code>verify</code>, which is Blood's checker.
+<pre data-readme="## Add it to a model that you have"><span>blood toolchain use 0.0.22</span>
+<span>blood pkg add github:butshouldwe/breakbeat@v0.1.0 <span class="whole">--path breakbeat</span></span>
+<span>blood pkg add verify</span>
+</pre></li>
+<li>Add <code>breakbeat.Parts</code> to the <code>@derive(...)</code> line of your state, and of each type inside it. Each field becomes a row on the page.</li>
+<li>Implement <code>verify.Named</code> for the model, if it does not have it. It names the steps.</li>
+<li>Write a <code>main</code>. For each design, it calls <code>record</code>, which runs the checker and keeps the answer: a run that breaks the rule, or a proof that the design holds. Then it puts the designs on one page and writes the file.
+<details><summary>Show the <code>main</code> of The last seat</summary>
+<pre data-excerpt><span>pub fn main() needs { std.sys.Fs } fails { breakbeat.NotPlayable, std.sys.IoError } {</span>
+<span>    // `record` checks a design, and keeps the answer together with the design.</span>
+<span>    let bad = breakbeat.record(verify.spec&lt;Shop, State, Action&gt;(Shop { check_on_pay: false }), .{ name: "tickets" })?</span>
+<span>    let fix = breakbeat.record(verify.spec&lt;Shop, State, Action&gt;(Shop { check_on_pay: true }), .{ name: "tickets" })?</span>
+<span>    let p = breakbeat.page("The last seat", "Two buyers, one seat left. The rule: the seat is never sold twice.")</span>
+<span>    // `on_fix` plays the failing steps on the second design too.</span>
+<span>    p.add("Pay without a second look", "Each buyer looks first and pays later.", bad.on_fix("Check again on payment", fix)?)</span>
+<span>    p.add("Check again on payment", "A payment goes through only while the seat is free.", fix)</span>
+<span>    std.sys.write_text("last_seat.html", p.html())?</span>
+<span>}</span>
+</pre></details></li>
+<li>Run it in the same folder.
+<pre data-readme="**3. Run it.**"><span>blood run</span>
+</pre>
+<p>The new page is in that folder, under the name that <code>main</code> gives to <code>write_text</code>. For The last seat, that is <code>last_seat.html</code>. Open it in a browser.</p></li>
+</ol>
+</div>
+</section>
+<section class="row" aria-labelledby="know">
+<h2 id="know">Before you rely on it</h2>
+<ul class="body facts">
+<li>Breakbeat plays what the checker found in a model. It does not check your real code.</li>
+<li>Breakbeat 0.1.0 is tested on Blood v0.0.22, and on no other version.</li>
+<li>Blood is pre-alpha, so a later release can break Breakbeat.</li>
+<li>Breakbeat is not part of the Blood project.</li>
+</ul>
+</section>
+</main>
+<footer class="wrap"><p><a href="https://github.com/butshouldwe/breakbeat">Source code and README</a>, under the MIT licence. Breakbeat is made at <a href="https://butshouldwe.com/">butshouldwe.com</a>.</p></footer>
+<script>
+// Keeps the frame as tall as the replay. From disk the browser hides the inside of the frame, and
+// the heights in the style sheet stay.
+(function () {
+  "use strict";
+  if (location.protocol === "file:") return;
+  var frame = document.getElementById("replay"), seen = null;
+  function watch() {
+    var inside = frame.contentDocument;
+    if (!inside || !inside.getElementById("app") || inside === seen) return;
+    seen = inside;
+    // A scroll bar in the frame would change the width of the replay, and so its height again.
+    inside.documentElement.style.overflow = "hidden";
+    new ResizeObserver(function () { frame.style.height = Math.ceil(inside.body.getBoundingClientRect().height) + "px"; }).observe(inside.body);
+  }
+  frame.addEventListener("load", watch);
+  watch();
+})();
+</script>
+</body>
+</html>

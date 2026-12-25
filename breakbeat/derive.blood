@@ -1,0 +1,63 @@
+/// `@derive(breakbeat.Parts)`: a struct becomes its named fields, an enum becomes its case.
+namespace breakbeat
+
+priv fn named_exprs(s: std.meta.Schema, mut b: std.meta.Builder, fields: Vec<std.meta.Field>, values: Vec<std.meta.Expr>) -> Vec<std.meta.Expr> fails { std.meta.Refused } {
+    let named = std.meta.declared_use(s, "breakbeat.named_cell")?
+    let tr = s.trait_def
+    let out: Vec<std.meta.Expr> = []
+    for i in 0..fields.len() {
+        let f = fields[i]
+        if !std.meta.has_impl(s, f.ty) {
+            fail std.meta.Refused {
+                field: f.name.clone(),
+                reason: "its type has no `breakbeat.Parts`: put `@derive(breakbeat.Parts)` on that type",
+            }
+        }
+        let name = f.name
+        let value = values[i]
+        out.push(quote { $(named)($name, $tr.cell($value)) })
+    }
+    out
+}
+
+priv fn parts_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    std.meta.check_target_non_linear(s)?
+    let fields_fn = std.meta.declared_use(s, "breakbeat.fields_cell")?
+    let case_fn = std.meta.declared_use(s, "breakbeat.case_cell")?
+    let info = std.meta.def_info(s, s.target)
+    let b = std.meta.builder(s)
+    let x = std.meta.param(mut b, 0)
+    let body = match info.shape {
+        .Struct { fields, .. } => {
+            let values: Vec<std.meta.Expr> = []
+            for f in fields { values.push(quote { $x.$(f.name) }) }
+            let parts = named_exprs(s, mut b, fields, values)?
+            quote { $(fields_fn)([..$parts]) }
+        },
+        .Enum { variants, .. } => {
+            let arms: Vec<std.meta.MatchArm> = []
+            for v in variants {
+                let values: Vec<std.meta.Expr> = []
+                for f in v.fields { values.push(std.meta.local(mut b, "p_".concat(f.name))) }
+                let parts = named_exprs(s, mut b, v.fields, values)?
+                let name = v.name
+                let positional = v.positional
+                let pat = std.meta.variant_bind_pat(mut b, s.target, v.name, "p_", v.fields)
+                arms.push(std.meta.arm(mut b, pat, quote { $(case_fn)($name, $positional, [..$parts]) }))
+            }
+            quote { match $x { ..$arms } }
+        },
+        _ => fail std.meta.Refused { field: "", reason: "only structs and enums derive `breakbeat.Parts`" },
+    }
+    std.meta.emit(b, [std.meta.ImplFn { name: "cell", overflow: std.meta.OverflowMode.Default, body }])
+}
+
+/// Deriver for `@derive(breakbeat.Parts)`.
+@budget(max_steps: 500000)
+pub fn derive_parts(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        parts_plan(s)?
+    } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}

@@ -1,0 +1,19 @@
+types:
+  - code
+
+gate_files:
+  - .github/workflows/ci.yml
+  - build.sh
+  - checks/
+  - workspace.blood
+  - package.lock
+  - breakbeat/parts_tests.blood
+  - breakbeat/record_tests.blood
+  - examples/airlock/airlock_tests.blood
+  - examples/leak/leak_tests.blood
+  - examples/two_workers/two_workers_tests.blood
+
+exemptions: []
+
+release:
+  tag_format: "v<version>"

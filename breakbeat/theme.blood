@@ -1,0 +1,55 @@
+/// The name and the look of every page, in one place. Change this file to rebrand.
+namespace breakbeat
+
+/// The display name, shown in the footer of a page.
+pub const DISPLAY_NAME: str = "Breakbeat"
+
+/// Where the name in the footer links to. A page opens it only when someone clicks.
+pub const HOME_URL: str = "https://butshouldwe.com/breakbeat/"
+
+/// Colours and fonts. `--v1` to `--v6` colour the values, each with the colour of its text.
+/// `--break` is kept for the broken rule alone.
+priv const THEME: str = r##"
+:root {
+  color-scheme: light dark;
+  --font: "Avenir Next", Avenir, "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bg: #ffffff;
+  --panel: #f1f4f9;
+  --line: #d3dae6;
+  --ink: #141b2d;
+  --soft: #4b5670;
+  --still: #e3e8f1;
+  --still-ink: #46516b;
+  --break: #cf2417;
+  --break-ink: #ffffff;
+  --break-wash: #fde7e4;
+  --hold: #0b7a55;
+  --v1: #2647d8; --v1-ink: #ffffff;
+  --v2: #ffbf3c; --v2-ink: #2b1d00;
+  --v3: #0f7d8c; --v3-ink: #ffffff;
+  --v4: #8a3fc4; --v4-ink: #ffffff;
+  --v5: #a7d65c; --v5-ink: #16240a;
+  --v6: #f59ac4; --v6-ink: #3b0820;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #10141f;
+    --panel: #1a2030;
+    --line: #333d54;
+    --ink: #eef2fb;
+    --soft: #aab5cd;
+    --still: #283045;
+    --still-ink: #bcc6dc;
+    --break: #ff6a57;
+    --break-ink: #2a0500;
+    --break-wash: #43201f;
+    --hold: #4fd6a2;
+    --v1: #7f9bff; --v1-ink: #0a1440;
+    --v2: #ffc857; --v2-ink: #2b1d00;
+    --v3: #4cc4d2; --v3-ink: #03262b;
+    --v4: #c99af0; --v4-ink: #2a0a45;
+    --v5: #b4de72; --v5-ink: #16240a;
+    --v6: #f7a8cc; --v6-ink: #3b0820;
+  }
+}
+"##

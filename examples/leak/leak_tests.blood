@@ -1,0 +1,28 @@
+namespace leak
+
+test "the loop is broken, and the comparison names close as the one difference" {
+    let run = run_of(false)?.on_fix("Allow close anyway", run_of(true)?)?
+    let .Broken { rule, ending, .. } = run.verdict else { assert false }
+    assert rule == "held returns to zero: it stops happening"
+    assert ending == (breakbeat.Ending.Loop { from: 2 })
+    let .Some(fix) = run.fix else { assert false }
+    for s in fix.track.steps { assert !s.refused }
+    assert fix.extra.len() == 1
+    assert fix.extra[0].action == "close"
+    assert fix.extra[0].after == [2, 3]
+    assert run_of(true)?.verdict is .Holds { future: true, .. }
+}
+
+test "the failing design against itself shows no difference, and the page never says that it holds" {
+    let run = run_of(false)?.on_fix("Allow close anyway", run_of(false)?)?
+    let .Some(fix) = run.fix else { assert false }
+    assert fix.extra.len() == 0
+    let p = breakbeat.page("t", "")
+    p.add("Need a live handle", "", run)
+    // A design that holds, under the same label, changes nothing.
+    p.add("Allow close anyway", "", run_of(true)?)
+    let html = p.html()
+    // Only a proof gives these words.
+    assert !html.contains("not only these steps")
+    assert html.contains("The checker broke this design too")
+}

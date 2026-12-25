@@ -1,0 +1,668 @@
+/// From a verdict to a run that can be played: every step, with the name and value of every
+/// part of the state. Nothing here knows any model.
+namespace breakbeat
+
+/// Why there is no page. `kind` names what the checker returned (`Bounded`, `Sampled`, `Unknown`,
+/// `Edge`, `Tape`, ...) or what does not fit, and `why` says what that means:
+///
+/// - `Mismatch`: the model does not repeat the run, or the replay breaks a rule on a design with a proof.
+/// - `SymmetryNonIdempotent`, `SymmetryUnsound`: `canonical` is wrong, and the checker does not say from
+///   which one of several starting states.
+/// - `Violated`, `Deadlock`: `record_promise` found a broken rule or a dead end in its walk over the
+///   states, before it could check the promise.
+/// - `FixStart`: the second design has no starting state that matches the run.
+@derive(Eq, Show)
+pub struct NotPlayable {
+    pub kind: str,
+    pub why: str,
+}
+
+/// How a broken run ends.
+@derive(Copy, Eq)
+pub enum Ending {
+    /// The last state breaks a rule.
+    Rule,
+    /// No action is possible in the last state.
+    Stuck,
+    /// The last step leads back to the state after step `from`, so the steps between can repeat
+    /// forever.
+    Loop { from: u64 },
+}
+
+/// What the checker decided, as a page shows it.
+@derive(Eq)
+pub enum Verdict {
+    /// Every state was checked. `unit` is what was counted. `future`: the proof is about a promise
+    /// (`try_liveness`), and not about the rules of `Model.check`.
+    Holds { checked: u64, unit: str, future: bool },
+    /// `rule` is the rule's name, `detail` the checker's own line. `future`: the rule is a promise.
+    Broken { rule: str, detail: str, ending: Ending, future: bool },
+}
+
+/// One step of a run: step 0 is the starting state.
+pub struct Step {
+    /// The step in a few words, by default the action's name. Empty for the starting state.
+    pub action: str,
+    /// The design did not allow the action, so the state stayed as it was.
+    pub refused: bool,
+    /// Rules of `Model.check` that the state after this step breaks.
+    pub broken: Vec<str>,
+    /// The step in one sentence.
+    pub sentence: str,
+    /// The value of each part after this step, in the order of `Track.names`. `None`: the state
+    /// has no such part at this step.
+    pub values: Vec<Option<str>>,
+}
+
+/// One run on one design.
+pub struct Track {
+    pub names: Vec<str>,
+    pub steps: Vec<Step>,
+}
+
+/// The failing steps, played on a second model. They show what happens in this one run. `verdict` is
+/// about the whole second model, and only about the rules that this model checks.
+pub struct Fix {
+    pub label: str,
+    /// What the checker decided about the model that `track` plays.
+    pub verdict: Verdict,
+    pub track: Track,
+    /// The names of the actions that are possible after the last step. Empty: stuck here too.
+    pub next: Vec<str>,
+    /// For a loop: each action that this model allows inside the loop where the failing model does
+    /// not allow it.
+    pub extra: Vec<Extra>,
+}
+
+/// An action that only the second model allows, and after which steps of the loop.
+pub struct Extra {
+    pub action: str,
+    pub after: Vec<u64>,
+}
+
+/// One design: the model, what the checker decided about it, the failing run when there is one, and
+/// the same run on a fix. The model stays with its verdict, so a page cannot play one design and
+/// show the verdict of another.
+pub struct Run<M, S, A> {
+    pub verdict: Verdict,
+    pub track: Track,
+    pub fix: Option<Fix>,
+    priv model: M,
+    priv replay: Replay<A>,
+}
+
+/// What it takes to play a failing run again on another model.
+priv struct Replay<A> {
+    actions: Vec<A>,
+    start: Option<(u64, Cell)>,
+    /// For a loop: the names of the possible actions after each step from its first state on.
+    offers: Vec<Vec<str>>,
+}
+
+/// A verdict with its failing run.
+priv struct Played<A> {
+    verdict: Verdict,
+    track: Track,
+    replay: Replay<A>,
+}
+
+/// Better sentences, from the author of a model. `after` is `None` when the design refuses the
+/// action. Return `None` to keep the default sentence.
+pub trait Story<S, A> {
+    fn sentence(m: Self, before: S, a: A, after: Option<S>) -> Option<str> from {};
+    /// A short name for the step, for its heading. An action's own name cannot say what it does in
+    /// this state. `None`, the default, keeps the action's name.
+    fn step_name(_m: Self, _before: S, _a: A, _after: Option<S>) -> Option<str> from {} { .None }
+}
+
+/// Whether a proof for a spec counts groups of equivalent states: yes after `Spec.fold`. Both modes
+/// of `verify` have it, so an author never writes it.
+pub trait Folding {
+    fn folds(_mode: Option<Self>) -> bool;
+}
+
+impl<M, S> Folding for verify.Exact<M, S> { fn folds(_mode: Option<Self>) -> bool { false } }
+impl<M, S> Folding for verify.Folded<M, S> { fn folds(_mode: Option<Self>) -> bool { true } }
+
+/// Checks every state of a model against its rules, and turns the result into a run: the name and
+/// value of each part of the state at every step. Works for any model whose state derives `Parts`.
+/// `options` go to `Spec.try_explore`. The action type needs `std.Eq`: a replay takes a step only when
+/// `Model.actions` lists the same action, as the checker does.
+pub fn record<M: verify.Model<S, A> + verify.Named<A>, S: Parts + std.Clone + std.Eq + std.Hash, A: std.Clone + std.Eq, C: verify.SymmetryMode<M, S> + Folding>(
+    move spec: verify.Spec<M, S, A, C>,
+    options: verify.ExploreOptions,
+) -> Run<M, S, A> fails { NotPlayable } {
+    let proof = spec.try_explore(options).verdict
+    let found = replay<M, S, A>(spec.model, Folding.folds(Option<C>.None), proof, { _, _, _, _ => Told { name: .None, sentence: .None } })?
+    Run { verdict: found.verdict, track: found.track, fix: .None, model: spec.model, replay: found.replay }
+}
+
+/// `record`, with the model's own sentences.
+pub fn record_told<M: verify.Model<S, A> + verify.Named<A> + Story<S, A>, S: Parts + std.Clone + std.Eq + std.Hash, A: std.Clone + std.Eq, C: verify.SymmetryMode<M, S> + Folding>(
+    move spec: verify.Spec<M, S, A, C>,
+    options: verify.ExploreOptions,
+) -> Run<M, S, A> fails { NotPlayable } {
+    let proof = spec.try_explore(options).verdict
+    let found = replay<M, S, A>(spec.model, Folding.folds(Option<C>.None), proof, { m, s, a, n => Told { name: Story.step_name(m, s, a, n), sentence: Story.sentence(m, s, a, n) } })?
+    Run { verdict: found.verdict, track: found.track, fix: .None, model: spec.model, replay: found.replay }
+}
+
+/// Checks the promises of a model (`verify.Temporal`), and turns the result into a run. The page
+/// shows `options.name` as the promise. `options` go to `Spec.try_explore`, which finds the states. When
+/// that walk does not end in a proof, this fails with what the walk found.
+pub fn record_promise<M: verify.Model<S, A> + verify.Named<A> + verify.Temporal<S, A, P, K>, S: Parts + std.Clone + std.Eq + std.Hash, A: std.Clone + std.Eq, P: std.Clone, K: std.Clone + std.Eq, C: verify.SymmetryMode<M, S> + Folding>(
+    move spec: verify.Spec<M, S, A, C>,
+    options: verify.ExploreOptions,
+) -> Run<M, S, A> fails { NotPlayable } {
+    let walk = spec.try_explore(options)
+    walk_ended(walk.verdict)?
+    let proof = spec.try_liveness(walk.space, .{ name: options.name.clone() })
+    let found = replay<M, S, A>(spec.model, Folding.folds(Option<C>.None), proof, { _, _, _, _ => Told { name: .None, sentence: .None } })?
+    Run { verdict: about_promise(found.verdict), track: found.track, fix: .None, model: spec.model, replay: found.replay }
+}
+
+/// `record_promise`, with the model's own sentences.
+pub fn record_promise_told<M: verify.Model<S, A> + verify.Named<A> + verify.Temporal<S, A, P, K> + Story<S, A>, S: Parts + std.Clone + std.Eq + std.Hash, A: std.Clone + std.Eq, P: std.Clone, K: std.Clone + std.Eq, C: verify.SymmetryMode<M, S> + Folding>(
+    move spec: verify.Spec<M, S, A, C>,
+    options: verify.ExploreOptions,
+) -> Run<M, S, A> fails { NotPlayable } {
+    let walk = spec.try_explore(options)
+    walk_ended(walk.verdict)?
+    let proof = spec.try_liveness(walk.space, .{ name: options.name.clone() })
+    let found = replay<M, S, A>(spec.model, Folding.folds(Option<C>.None), proof, { m, s, a, n => Told { name: Story.step_name(m, s, a, n), sentence: Story.sentence(m, s, a, n) } })?
+    Run { verdict: about_promise(found.verdict), track: found.track, fix: .None, model: spec.model, replay: found.replay }
+}
+
+/// Plays the failing steps on `fix`, a second design with the same actions. It refuses a step that its
+/// `Model.actions` does not list in that state, or for which `Model.step` gives `None`. A refused step
+/// leaves the state as it was, and the run goes on. What the page says about the second design comes
+/// from the verdict of `fix` itself. A run that holds has no steps to play and comes back unchanged.
+///
+/// A proof covers only the rules that this model checks, and a model without `check` has none. Nothing
+/// here can compare the rules of two models. So use one model with a switch for both designs, as the
+/// examples do: then both have the same `check`.
+pub fn Run.on_fix<M, S, A: std.Clone + std.Eq, N: verify.Model<T, A> + verify.Named<A>, T: Parts + std.Clone + std.Eq>(
+    move run: Run<M, S, A>,
+    label: str,
+    fix: Run<N, T, A>,
+) -> Run<M, S, A> fails { NotPlayable } {
+    let played = fix_track<N, T, A>(run.verdict, run.replay, label, fix, { _, _, _, _ => Told { name: .None, sentence: .None } })?
+    Run { fix: played, ..run }
+}
+
+/// `Run.on_fix`, with the second model's own sentences.
+pub fn Run.on_fix_told<M, S, A: std.Clone + std.Eq, N: verify.Model<T, A> + verify.Named<A> + Story<T, A>, T: Parts + std.Clone + std.Eq>(
+    move run: Run<M, S, A>,
+    label: str,
+    fix: Run<N, T, A>,
+) -> Run<M, S, A> fails { NotPlayable } {
+    let played = fix_track<N, T, A>(run.verdict, run.replay, label, fix, { m, s, a, n => Told { name: Story.step_name(m, s, a, n), sentence: Story.sentence(m, s, a, n) } })?
+    Run { fix: played, ..run }
+}
+
+/// Fails with what the walk over the states found, unless it saw every state and broke no rule.
+priv fn walk_ended<A>(proof: verify.Proof<A>) fails { NotPlayable } {
+    match proof {
+        .Proved { .. } => (),
+        .Violated { id, detail, .. } => {
+            let kind = fault_kind(id)
+            if kind == "InitNone" { fail refuse(kind, NO_START) }
+            let what = if kind == "Violated" { "broke a rule: ${rule_name(id)}" } else if kind == "Deadlock" { "found a state with no way out" } else { "found a wrong symmetry" }
+            fail refuse(kind, "the promise was not checked, because the walk over the states ${what}. The checker says: ${detail}")
+        },
+        .Bounded { states, .. } => fail refuse("Bounded", stopped_at(states)),
+        .Sampled { accepted, .. } => fail refuse("Sampled", only_sampled(accepted)),
+        .Unknown { detail, .. } => fail refuse("Unknown", undecided(detail)),
+    }
+}
+
+/// A proof from `try_liveness` is about the promise, also when it counted nothing: no state may be left
+/// where the promise is still open.
+priv fn about_promise(v: Verdict) -> Verdict {
+    match v {
+        .Holds { checked, unit, .. } => .Holds { checked, unit: unit.clone(), future: true },
+        .Broken { .. } => v.clone(),
+    }
+}
+
+priv const NO_START: str = "the model has no starting state, so there is no run"
+
+priv fn stopped_at(states: u64) -> str { "the checker stopped at a limit after ${states} states, so this is not a proof" }
+priv fn only_sampled(accepted: u64) -> str { "${accepted} random trials passed, which is evidence and not a proof" }
+priv fn undecided(detail: str) -> str { "the checker decided nothing: ${detail}" }
+
+priv fn fault_kind(id: verify.FailureId) -> str {
+    match id.kind {
+        .InitNone => "InitNone",
+        .Deadlock => "Deadlock",
+        .SymmetryNonIdempotent => "SymmetryNonIdempotent",
+        .SymmetryUnsound => "SymmetryUnsound",
+        _ => "Violated",
+    }
+}
+
+/// What the author of a model says about one step.
+priv struct Told {
+    name: Option<str>,
+    sentence: Option<str>,
+}
+
+priv fn refuse(kind: str, why: str) -> NotPlayable {
+    NotPlayable { kind: kind.clone(), why: why.clone() }
+}
+
+/// What went wrong, in words a page can show: the subject of the rule, then the rule.
+priv fn rule_name(id: verify.FailureId) -> str {
+    match id.kind {
+        .Custom(name) => with_subject(id.op, name),
+        .Deadlock => "no way out",
+        .Liveness => {
+            // The checker names the kind of promise, not the promise, so the suite's name leads.
+            let what = match id.op {
+                "<>" => "it never happens",
+                "[]<>" => "it stops happening",
+                "<>[]" => "it never settles",
+                "~>" => "a request never gets its answer",
+                _ => id.op,
+            }
+            match id.suite_name() { .Some(suite) => "${suite}: ${what}", .None => what.clone() }
+        },
+        _ => with_subject(id.op, id.kind.text()),
+    }
+}
+
+priv fn with_subject(subject: str, rule: str) -> str {
+    if subject == "" || subject == rule { rule.clone() } else { "${subject}: ${rule}" }
+}
+
+/// The run in what the checker found about `m`, or why there is none to play.
+priv fn replay<M: verify.Model<S, A> + verify.Named<A>, S: Parts + std.Clone + std.Eq, A: std.Clone + std.Eq>(
+    m: M,
+    grouped: bool,
+    proof: verify.Proof<A>,
+    tell: (M, S, A, Option<S>) -> Told,
+) -> Played<A> fails { NotPlayable } {
+    match proof {
+        .Proved { stats } => {
+            let verdict = match stats {
+                // `folded` counts merged steps. It stays at zero when only a starting state was merged,
+                // so the spec's own mode decides too. The caller knows whether the proof is about a promise.
+                .Graph { states, folded, .. } => Verdict.Holds {
+                    checked: states,
+                    unit: if grouped || folded > 0 { "groups of equivalent states" } else { "states" },
+                    future: false,
+                },
+                .Linear { configs, .. } => Verdict.Holds { checked: configs, unit: "search positions", future: false },
+            }
+            Played { verdict, track: Track { names: [], steps: [] }, replay: Replay { actions: [], start: .None, offers: [] } }
+        },
+        .Bounded { states, .. } => fail refuse("Bounded", stopped_at(states)),
+        .Sampled { accepted, .. } => fail refuse("Sampled", only_sampled(accepted)),
+        .Unknown { detail, .. } => fail refuse("Unknown", undecided(detail)),
+        .Violated { id, detail, witness, .. } => match id.kind {
+            .InitNone => fail refuse("InitNone", NO_START),
+            .DuplicateLawBit => fail refuse("DuplicateLawBit", "two fairness laws share one bit, so nothing was checked: ${detail}"),
+            _ => match witness {
+                .Trace { steps: found, root } => {
+                    let steps: Vec<A> = []
+                    for a in found { steps.push(a.clone()) }
+                    let ending: Ending = if id.kind is .Deadlock { .Stuck } else { .Rule }
+                    broken_run<M, S, A>(m, id, detail, move steps, ending, root, tell)?
+                },
+                .Lasso { stem, cycle, root } => {
+                    let steps: Vec<A> = []
+                    for a in stem { steps.push(a.clone()) }
+                    for a in cycle { steps.push(a.clone()) }
+                    // Without a loop, the run ends in a state that no action leaves.
+                    let ending: Ending = if cycle.len() == 0 { .Stuck } else { .Loop { from: stem.len() } }
+                    broken_run<M, S, A>(m, id, detail, move steps, ending, root, tell)?
+                },
+                .Edge { .. } => fail refuse("Edge", "this run ends at a mismatch between the model and real code, which the model alone cannot play"),
+                .Tape { .. } => fail refuse("Tape", "this failure is a recorded random trial, not a list of actions"),
+            },
+        },
+    }
+}
+
+priv fn broken_run<M: verify.Model<S, A> + verify.Named<A>, S: Parts + std.Clone + std.Eq, A: std.Clone + std.Eq>(
+    m: M,
+    id: verify.FailureId,
+    detail: str,
+    move steps: Vec<A>,
+    ending: Ending,
+    root: Option<u64>,
+    tell: (M, S, A, Option<S>) -> Told,
+) -> Played<A> fails { NotPlayable } {
+    let inits: Vec<S> = []
+    verify.Model.init(m, mut inits)
+    let symmetry = id.kind is .SymmetryNonIdempotent | .SymmetryUnsound
+    let start: Option<u64> = .None
+    for k in 0..inits.len() {
+        // The safety walk leaves `root` empty, so the start is the one that ends as reported.
+        if root is .Some(r) && r != k { continue }
+        if !ends_as_reported<M, S, A>(m, id, inits[k], steps, ending) { continue }
+        if start is .Some(other) {
+            if inits[other] == inits[k] { continue }
+            // The steps show a broken rule by themselves. They cannot show a wrong symmetry.
+            fail refuse(fault_kind(id), "`canonical` is wrong, and the checker does not say from which starting state. More than one of them can take these steps, so record the model with one starting state. The checker says: ${detail}")
+        }
+        start = .Some(k)
+        if !symmetry { break }
+    }
+    let .Some(k) = start else {
+        fail refuse("Mismatch", "no starting state of this model replays the run as reported: does a step depend on more than the state?")
+    }
+    let first = if inits.len() == 1 { "The run starts here." } else { "The run starts here, from starting state ${k + 1} of ${inits.len()}." }
+    let track = play<M, S, A>(m, inits[k], steps, first, tell)
+    let offers: Vec<Vec<str>> = if ending is .Loop { from } { offers_from<M, S, A>(m, inits[k], steps, from) } else { [] }
+    Played {
+        verdict: .Broken { rule: rule_name(id), detail: detail.clone(), ending, future: id.kind is .Liveness },
+        track,
+        replay: Replay { actions: steps, start: .Some((k, Parts.cell(inits[k]))), offers },
+    }
+}
+
+/// The state after `a`, as the checker takes the step: `Model.actions` lists `a` in `s`, and `Model.step`
+/// allows it. Two actions can have the same name, so this compares the actions.
+priv fn taken<M: verify.Model<S, A>, S, A: std.Eq>(m: M, s: S, a: A) -> Option<S> {
+    let acts: Vec<A> = []
+    verify.Model.actions(m, s, mut acts)
+    if acts.contains(a) { verify.Model.step(m, s, a) } else { .None }
+}
+
+/// Whether `steps` from `start` really end the way the verdict says.
+priv fn ends_as_reported<M: verify.Model<S, A>, S: std.Clone + std.Eq, A: std.Clone + std.Eq>(
+    m: M,
+    id: verify.FailureId,
+    start: S,
+    steps: Vec<A>,
+    ending: Ending,
+) -> bool {
+    let cur: S = start.clone()
+    let entry: S = start.clone()
+    for i in 0..steps.len() {
+        let .Some(n) = taken<M, S, A>(m, cur, steps[i]) else { return false }
+        cur = n
+        if ending == (Ending.Loop { from: i + 1 }) { entry = cur.clone() }
+    }
+    match ending {
+        .Loop { .. } => cur == entry,
+        .Stuck => {
+            let acts: Vec<A> = []
+            verify.Model.actions(m, cur, mut acts)
+            for a in acts {
+                if verify.Model.step(m, cur, a) is .Some(_) { return false }
+            }
+            true
+        },
+        .Rule => {
+            // A fault in the model's symmetry is not a rule of `check`: the steps are enough.
+            if id.kind is .SymmetryNonIdempotent | .SymmetryUnsound { return true }
+            let broken: Vec<verify.FailureId> = []
+            verify.Model.check(m, cur, mut broken)
+            for b in broken {
+                if b.op == id.op && b.kind == id.kind { return true }
+            }
+            false
+        },
+    }
+}
+
+/// The names of the actions that are possible in `s`, each once.
+priv fn possible<M: verify.Model<S, A> + verify.Named<A>, S, A>(m: M, s: S) -> Vec<str> {
+    let acts: Vec<A> = []
+    verify.Model.actions(m, s, mut acts)
+    let out: Vec<str> = []
+    for a in acts {
+        if verify.Model.step(m, s, a) is .None { continue }
+        let name = verify.Named.action_name(m, a)
+        if !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+/// The possible actions after step `from` and after each later step.
+priv fn offers_from<M: verify.Model<S, A> + verify.Named<A>, S: std.Clone, A: std.Eq>(m: M, start: S, steps: Vec<A>, from: u64) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let cur: S = start.clone()
+    if from == 0 { out.push(possible<M, S, A>(m, cur)) }
+    for i in 0..steps.len() {
+        let after: Option<S> = taken<M, S, A>(m, cur, steps[i])
+        if after is .Some(n) { cur = n.clone() }
+        if i + 1 >= from { out.push(possible<M, S, A>(m, cur)) }
+    }
+    out
+}
+
+/// Runs `steps` from `start`. A refused step leaves the state as it was.
+priv fn play<M: verify.Model<S, A> + verify.Named<A>, S: Parts + std.Clone + std.Eq, A: std.Clone + std.Eq>(
+    m: M,
+    start: S,
+    steps: Vec<A>,
+    first: str,
+    tell: (M, S, A, Option<S>) -> Told,
+) -> Track {
+    let cells: Vec<Cell> = [Parts.cell(start)]
+    let out: Vec<Step> = [Step { action: "", refused: false, broken: broken_rules<M, S, A>(m, start), sentence: first.clone(), values: [] }]
+    let told: Vec<Option<str>> = [.None]
+    let changed: Vec<bool> = [false]
+    let cur: S = start.clone()
+    for a in steps {
+        let after: Option<S> = taken<M, S, A>(m, cur, a)
+        let words = tell(m, cur, a, after)
+        told.push(words.sentence.clone())
+        let refused = after is .None
+        changed.push(if after is .Some(n) { n != cur } else { false })
+        if after is .Some(n) { cur = n.clone() }
+        cells.push(Parts.cell(cur))
+        out.push(Step { action: match words.name { .Some(short) => short.clone(), .None => verify.Named.action_name(m, a) }, refused, broken: broken_rules<M, S, A>(m, cur), sentence: "", values: [] })
+    }
+    let names: Vec<str> = []
+    let table: Vec<Vec<Option<str>>> = []
+    for _ in cells { table.push([]) }
+    let whole: Vec<Option<Cell>> = []
+    for c in cells { whole.push(.Some(c.clone())) }
+    split("", whole, mut names, mut table)
+    for i in 0..out.len() {
+        if i > 0 {
+            out[i].sentence = match told[i] {
+                .Some(better) => better.clone(),
+                .None => default_sentence(out[i].action, out[i].refused, changed[i], names, table[i - 1], table[i]),
+            }
+        }
+        out[i].values = table[i].clone()
+    }
+    Track { names, steps: out }
+}
+
+priv fn broken_rules<M: verify.Model<S, A>, S, A>(m: M, s: S) -> Vec<str> {
+    let ids: Vec<verify.FailureId> = []
+    verify.Model.check(m, s, mut ids)
+    let out: Vec<str> = []
+    for id in ids { out.push(rule_name(id)) }
+    out
+}
+
+/// A value in a sentence. A text has quotes when it says the word for no text or for no part, or when it
+/// starts with a quote itself.
+priv fn show_value(v: Option<str>) -> str {
+    let .Some(s) = v else { return "nothing" }
+    if s == "" { return "empty" }
+    if s == "empty" || s == "nothing" || s.starts_with("\"") { quote_text(s) } else { s.clone() }
+}
+
+priv fn default_sentence(action: str, refused: bool, changed: bool, names: Vec<str>, before: Vec<Option<str>>, after: Vec<Option<str>>) -> str {
+    if refused { return "${action}: refused. Nothing changes." }
+    let changes: Vec<str> = []
+    let more: u64 = 0
+    for i in 0..names.len() {
+        if before[i] == after[i] { continue }
+        if changes.len() == 3 {
+            more += 1
+            continue
+        }
+        changes.push("${names[i]} goes from ${show_value(before[i])} to ${show_value(after[i])}")
+    }
+    // A `Parts` that someone wrote by hand can hide what changed.
+    if changes.len() == 0 { return if changed { "${action}: no row changes." } else { "${action}: nothing changes." } }
+    let tail = if more == 0 { "" } else { ", and ${more} more" }
+    "${action}: ${std.text.join(changes, ", ")}${tail}."
+}
+
+/// Splits one place in the state into rows. A place becomes several rows only when it has the
+/// same kind of parts at every step that has it: fields by name, items while their number stays
+/// the same. Otherwise it stays one row that shows the whole value. A value without parts gives no rows,
+/// so it cannot be split next to a step that has no such place: both would read the same.
+priv fn split(path: str, cells: Vec<Option<Cell>>, mut names: Vec<str>, mut table: Vec<Vec<Option<str>>>) {
+    let keys: Vec<(str, u64)> = []
+    let absent = false
+    let bare = false
+    let count: Option<u64> = .None
+    let fields_only = true
+    let items_only = true
+    for c in cells {
+        match c {
+            .None => { absent = true },
+            .Some(.Text(_) | .Shown(_)) => {
+                fields_only = false
+                items_only = false
+            },
+            .Some(.Fields(fields)) => {
+                items_only = false
+                if fields.len() == 0 { bare = true }
+                for i in 0..fields.len() {
+                    let key = (fields[i].name.clone(), same_before(fields, i))
+                    if !keys.contains(key) { keys.push(key) }
+                }
+            },
+            .Some(.Items(items)) => {
+                fields_only = false
+                if count is .Some(n) && n != items.len() { items_only = false }
+                count = .Some(items.len())
+            },
+        }
+    }
+    if fields_only && keys.len() > 0 && !(absent && bare) {
+        for key in keys {
+            let inner: Vec<Option<Cell>> = []
+            for c in cells { inner.push(field_of(c, key)) }
+            let name = if key.1 == 0 { key.0.clone() } else { "${key.0} (${key.1 + 1})" }
+            split(if path == "" { name } else { "${path}.${name}" }, inner, mut names, mut table)
+        }
+        return
+    }
+    let n = count ?? 0
+    if items_only && n > 0 {
+        for i in 0..n {
+            let inner: Vec<Option<Cell>> = []
+            for c in cells { inner.push(item_of(c, i)) }
+            split("${path}[${i}]", inner, mut names, mut table)
+        }
+        return
+    }
+    names.push(if path == "" { "state" } else { path.clone() })
+    for i in 0..cells.len() {
+        table[i].push(match cells[i] { .Some(c) => .Some(c.text()), .None => .None })
+    }
+}
+
+/// How many parts before part `i` have its name. The keys of a map can read the same.
+priv fn same_before(fields: Vec<NamedCell>, i: u64) -> u64 {
+    let n: u64 = 0
+    for k in 0..i {
+        if fields[k].name == fields[i].name { n += 1 }
+    }
+    n
+}
+
+/// The part with the name `key.0` that comes after `key.1` others with that name.
+priv fn field_of(c: Option<Cell>, key: (str, u64)) -> Option<Cell> {
+    let .Some(.Fields(fields)) = c else { return .None }
+    let left = key.1
+    for f in fields {
+        if f.name != key.0 { continue }
+        if left == 0 { return .Some(f.cell.clone()) }
+        left -= 1
+    }
+    .None
+}
+
+priv fn item_of(c: Option<Cell>, i: u64) -> Option<Cell> {
+    let .Some(.Items(items)) = c else { return .None }
+    items.get_cloned(i)
+}
+
+priv fn fix_track<M: verify.Model<S, A> + verify.Named<A>, S: Parts + std.Clone + std.Eq, A: std.Clone + std.Eq>(
+    verdict: Verdict,
+    run: Replay<A>,
+    label: str,
+    fix: Run<M, S, A>,
+    tell: (M, S, A, Option<S>) -> Told,
+) -> Option<Fix> fails { NotPlayable } {
+    let .Some(start) = run.start else { return .None }
+    let inits: Vec<S> = []
+    verify.Model.init(fix.model, mut inits)
+    // The same starting state when the second model has it, else the one in the same position.
+    let pick: Option<u64> = if start.0 < inits.len() { .Some(start.0) } else { .None }
+    for k in 0..inits.len() {
+        if Parts.cell(inits[k]) == start.1 {
+            pick = .Some(k)
+            break
+        }
+    }
+    let .Some(k) = pick else {
+        fail refuse("FixStart", "the second model has no starting state that matches the failing run")
+    }
+    let track = play<M, S, A>(fix.model, inits[k], run.actions, "The same run starts here.", tell)
+    if fix.verdict is .Holds { .. } {
+        for i in 0..track.steps.len() {
+            if track.steps[i].broken.len() == 0 { continue }
+            fail refuse("Mismatch", "the checker has a proof for the second design, but step ${i} of the replay breaks a rule there (${std.text.join(track.steps[i].broken, ", ")}): does a step or a rule depend on more than the state?")
+        }
+    }
+    let last = offers_from<M, S, A>(fix.model, inits[k], run.actions, run.actions.len())
+    let extra: Vec<Extra> = []
+    if verdict is .Broken { ending: .Loop { from }, .. } {
+        let here = offers_from<M, S, A>(fix.model, inits[k], run.actions, from)
+        for i in 0..here.len() {
+            for name in here[i] {
+                if run.offers[i].contains(name) { continue }
+                add_extra(mut extra, name, from + i)
+            }
+        }
+    }
+    .Some(Fix { label: label.clone(), verdict: fix.verdict.clone(), track, next: last[0].clone(), extra })
+}
+
+priv fn add_extra(mut extra: Vec<Extra>, action: str, after: u64) {
+    for i in 0..extra.len() {
+        if extra[i].action == action {
+            extra[i].after.push(after)
+            return
+        }
+    }
+    extra.push(Extra { action: action.clone(), after: [after] })
+}
+
+/// The run as plain text: one line per step, with every part of the state.
+pub fn Track.text(t: Track) -> str {
+    let out: str = ""
+    for line in text_lines(t) {
+        out.push(line)
+        out.push("\n")
+    }
+    out
+}
+
+priv fn text_lines(t: Track) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..t.steps.len() {
+        let s = t.steps[i]
+        let cols: Vec<str> = []
+        for n in 0..t.names.len() { cols.push("${t.names[n]}=${show_value(s.values[n])}") }
+        let what = if i == 0 { "start" } else if s.refused { "${s.action} (refused)" } else { s.action.clone() }
+        let end = if s.broken.len() == 0 { "" } else { " [breaks ${std.text.join(s.broken, ", ")}]" }
+        out.push("${i}. ${what}: ${std.text.join(cols, " | ")}${end}".replace("\n", " "))
+    }
+    out
+}

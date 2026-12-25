@@ -1,0 +1,92 @@
+name: Bug report
+description: A page is wrong, or Breakbeat does not do what the README says
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **The most serious bug here is a page that says something that the checker did not say.** An example is "Holds" for a design that the checker did not prove. Report it even if you are not sure.
+
+        For a security problem, use the [private report](https://github.com/butshouldwe/breakbeat/security/advisories/new) instead.
+  - type: dropdown
+    id: untrue
+    attributes:
+      label: Does the page say something that the checker did not say?
+      description: This can be a verdict, a step, a value or a count.
+      options:
+        - "Yes"
+        - "No"
+        - "I am not sure"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What is wrong
+      description: What you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: blood
+    attributes:
+      label: Blood version
+      description: The output of `blood --version`. The README names the version that Breakbeat is tested on.
+    validations:
+      required: true
+  - type: input
+    id: breakbeat
+    attributes:
+      label: Breakbeat version
+      description: The `tag` of `breakbeat` in your `package.blood`, or the commit if you use a copy.
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: model
+    attributes:
+      label: The smallest model that shows the bug
+      description: The whole `main.blood`, with its `main`. Take out every state, action and rule that the bug does not need.
+      render: text
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        `blood run` prints nothing when it writes a page. To see what the checker itself says, add a test like this one to your model, with your own types, and run `blood test`:
+
+        ```
+        test "the checker" {
+            let _ = verify.spec<MyModel, MyState, MyAction>(MyModel {}).explore(.{ name: "bug" })
+        }
+        ```
+
+        The test passes when the checker proves the design. When it fails, it prints the rule that breaks. It checks the rules only: for a promise, call `liveness` too.
+  - type: textarea
+    id: terminal
+    attributes:
+      label: What the terminal says
+      description: The full output of `blood run`, and of `blood test` if you ran the test above.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: page
+    attributes:
+      label: What the page says
+      description: Copy the words from the page. "Read this run as text" on the page has the whole run. You can add a picture. If there is no page, write "no page".
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      description: Only if the page looks wrong or does not play.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send this
+      options:
+        - label: I searched the existing issues.
+          required: true
+        - label: This is not a security report.
+          required: true

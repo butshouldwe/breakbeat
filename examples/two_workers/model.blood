@@ -1,0 +1,220 @@
+/// Two workers, one job, and one record that says who claimed the job. The rule: the two
+/// workers never run the job at the same time. Three safety checks keep it, each with a switch.
+namespace two_workers
+
+/// What one worker is doing. `Ready`: it looked, saw a free job, and has not started yet.
+@derive(Copy, Eq, Hash, breakbeat.Parts)
+enum Worker { Idle, Ready, Running }
+
+/// What the record says about the job.
+@derive(Copy, Eq, Hash)
+enum Claim { Free, By(Who), TimedOut(Who) }
+
+@derive(Copy, Eq, Hash)
+enum Who { One, Two }
+
+/// A worker's own copy of the record, kept to write back later. `stale`: the record has been
+/// written since this copy was read.
+@derive(Copy, Eq, Hash)
+enum Copied { Nothing, Read { claim: Claim, stale: bool } }
+
+@derive(Copy, Eq, Hash, breakbeat.Parts)
+struct State {
+    worker_1: Worker,
+    worker_2: Worker,
+    record: Claim,
+    copy_1: Copied,
+    copy_2: Copied,
+}
+
+@derive(Copy, Eq)
+enum Action {
+    Look(Who),
+    Start(Who),
+    Stop(Who),
+    TimeOut,
+    Read(Who),
+    WriteBack(Who),
+}
+
+/// The three safety checks. All on is the fix.
+@derive(Copy)
+struct Checks {
+    claim_in_one_step: bool = true,
+    wait_for_stop: bool = true,
+    write_if_unchanged: bool = true,
+}
+
+priv fn claim_words(c: Claim) -> str {
+    match c {
+        .Free => "free",
+        .By(w) => "claimed by ${number(w)}",
+        .TimedOut(w) => "timed out, ${number(w)} still on it",
+    }
+}
+
+impl breakbeat.Parts for Claim {
+    fn cell(x: Self) -> breakbeat.Cell { breakbeat.Cell.Text(claim_words(x)) }
+}
+
+impl breakbeat.Parts for Copied {
+    fn cell(x: Self) -> breakbeat.Cell {
+        breakbeat.Cell.Text(match x {
+            .Nothing => "none",
+            .Read { claim, stale } => if stale { "${claim_words(claim)} (out of date)" } else { claim_words(claim) },
+        })
+    }
+}
+
+priv fn number(w: Who) -> u64 {
+    match w { .One => 1, .Two => 2 }
+}
+
+priv fn worker(s: State, w: Who) -> Worker {
+    match w { .One => s.worker_1, .Two => s.worker_2 }
+}
+
+priv fn copy_of(s: State, w: Who) -> Copied {
+    match w { .One => s.copy_1, .Two => s.copy_2 }
+}
+
+priv fn with_worker(s: State, w: Who, now: Worker) -> State {
+    match w { .One => State { worker_1: now, ..s }, .Two => State { worker_2: now, ..s } }
+}
+
+priv fn with_copy(s: State, w: Who, now: Copied) -> State {
+    match w { .One => State { copy_1: now, ..s }, .Two => State { copy_2: now, ..s } }
+}
+
+priv fn aged(c: Copied) -> Copied {
+    match c { .Nothing => .Nothing, .Read { claim, .. } => .Read { claim, stale: true } }
+}
+
+/// Every write to the record goes through here, so every copy read before it is out of date.
+priv fn write_record(s: State, claim: Claim) -> State {
+    State { record: claim, copy_1: aged(s.copy_1), copy_2: aged(s.copy_2), ..s }
+}
+
+priv fn holder(c: Claim) -> Option<Who> {
+    match c { .Free => .None, .By(w) => .Some(w), .TimedOut(w) => .Some(w) }
+}
+
+priv fn next(m: Checks, s: State, a: Action) -> Option<State> {
+    match a {
+        .Look(w) => {
+            if worker(s, w) != Worker.Idle || s.record != Claim.Free { return .None }
+            .Some(with_worker(s, w, .Ready))
+        },
+        .Start(w) => {
+            let may_start = if m.claim_in_one_step {
+                worker(s, w) != Worker.Running && s.record == Claim.Free
+            } else {
+                worker(s, w) == Worker.Ready
+            }
+            if !may_start { return .None }
+            .Some(write_record(with_worker(s, w, .Running), .By(w)))
+        },
+        .Stop(w) => {
+            if worker(s, w) != Worker.Running { return .None }
+            let stopped = with_worker(s, w, .Idle)
+            .Some(if holder(s.record) == .Some(w) { write_record(stopped, .Free) } else { stopped })
+        },
+        .TimeOut => {
+            let .By(w) = s.record else { return .None }
+            let wait = m.wait_for_stop && worker(s, w) == Worker.Running
+            .Some(write_record(s, if wait { .TimedOut(w) } else { .Free }))
+        },
+        .Read(w) => .Some(with_copy(s, w, .Read { claim: s.record, stale: false })),
+        .WriteBack(w) => {
+            let .Read { claim, stale } = copy_of(s, w) else { return .None }
+            if m.write_if_unchanged && stale { return .None }
+            .Some(with_copy(write_record(s, claim), w, .Nothing))
+        },
+    }
+}
+
+impl verify.Named<Action> for Checks {
+    fn action_name(_m: Self, a: Action) -> str {
+        match a {
+            .Look(w) => "Worker ${number(w)} looks",
+            .Start(w) => "Worker ${number(w)} starts",
+            .Stop(w) => "Worker ${number(w)} stops",
+            .TimeOut => "The claim times out",
+            .Read(w) => "Worker ${number(w)} reads the record",
+            .WriteBack(w) => "Worker ${number(w)} writes its copy back",
+        }
+    }
+}
+
+impl verify.Model<State, Action> for Checks {
+    fn init(_m: Self, mut out: Vec<State>) {
+        out.push(State { worker_1: .Idle, worker_2: .Idle, record: .Free, copy_1: .Nothing, copy_2: .Nothing })
+    }
+    fn actions(m: Self, s: State, mut out: Vec<Action>) {
+        for a in ALL_ACTIONS {
+            if next(m, s, a) is .Some(_) { out.push(a) }
+        }
+    }
+    fn step(m: Self, s: State, a: Action) -> Option<State> { next(m, s, a) }
+    fn check(_m: Self, s: State, mut broken: Vec<verify.FailureId>) {
+        if s.worker_1 == Worker.Running && s.worker_2 == Worker.Running {
+            broken.push(verify.FailureId.invariant("job", verify.FailureKind.Custom("both workers run it at once")))
+        }
+    }
+}
+
+priv const ALL_ACTIONS: [Action; 11] = [
+    Action.Look(Who.One), Action.Look(Who.Two),
+    Action.Start(Who.One), Action.Start(Who.Two),
+    Action.Stop(Who.One), Action.Stop(Who.Two),
+    Action.TimeOut,
+    Action.Read(Who.One), Action.Read(Who.Two),
+    Action.WriteBack(Who.One), Action.WriteBack(Who.Two),
+]
+
+impl breakbeat.Story<State, Action> for Checks {
+    fn sentence(_m: Self, s: State, a: Action, after: Option<State>) -> Option<str> {
+        let ok = after is .Some(_)
+        match a {
+            .Look(w) => if ok { .Some("Worker ${number(w)} looks at the record and sees a free job.") } else { .None },
+            .Start(w) => .Some(start_sentence(s, w, ok)),
+            .Stop(w) => if ok { .Some("Worker ${number(w)} stops.") } else { .None },
+            .TimeOut => {
+                let .Some(n) = after else { return .None }
+                let .By(w) = s.record else { return .None }
+                if n.record == Claim.Free && worker(s, w) == Worker.Running {
+                    return .Some("The claim expires and the job looks free, but worker ${number(w)} is still running it.")
+                }
+                if n.record == Claim.Free { return .Some("The claim expires. Its worker is not running, so the job is free.") }
+                .Some("The claim expires, but worker ${number(w)} is still running. The job stays taken until it stops.")
+            },
+            .Read(w) => .Some("Worker ${number(w)} reads the record: ${claim_words(s.record)}. It keeps this copy to write back later."),
+            .WriteBack(w) => {
+                let .Read { claim, .. } = copy_of(s, w) else { return .None }
+                if !ok { return .Some("Worker ${number(w)} tries to write its old copy back. The record has changed since, so the write is refused.") }
+                if claim != s.record {
+                    return .Some("Worker ${number(w)} writes its old copy back. The record goes from \"${claim_words(s.record)}\" to \"${claim_words(claim)}\".")
+                }
+                .Some("Worker ${number(w)} writes its copy back. The claim stays the same.")
+            },
+        }
+    }
+}
+
+priv fn start_sentence(s: State, w: Who, ok: bool) -> str {
+    let other: Who = match w { .One => .Two, .Two => .One }
+    let clash = worker(s, other) == Worker.Running
+    if !ok {
+        return if clash {
+            "Worker ${number(w)} tries to start. The job is not free, because worker ${number(other)} has it, so the start is refused."
+        } else {
+            "Worker ${number(w)} tries to start, and is refused."
+        }
+    }
+    if !clash { return "Worker ${number(w)} claims the job and starts." }
+    if s.record == Claim.Free {
+        "The record says the job is free, so worker ${number(w)} starts. Worker ${number(other)} is still running it."
+    } else {
+        "Worker ${number(w)} starts too, because the job was free when it looked. Worker ${number(other)} is already running it."
+    }
+}

@@ -1,0 +1,498 @@
+namespace breakbeat
+
+/// A counter: from each start it adds one until `top`, then goes back to `back`, or stops.
+struct Count {
+    starts: Vec<u64>,
+    top: u64,
+    back: Option<u64> = .None,
+    bad: u64 = 1000000,
+    goal: u64 = 99,
+}
+
+@derive(Copy, Eq, Hash, breakbeat.Parts)
+struct N { n: u64 }
+
+@derive(Copy, Eq)
+enum Tick { Add }
+
+@derive(Copy, Eq)
+enum Goal { Done }
+
+@derive(Copy, Eq)
+enum NoLaw { None }
+
+impl verify.Named<Tick> for Count {
+    fn action_name(_m: Self, _a: Tick) -> str { "add" }
+}
+
+impl verify.Model<N, Tick> for Count {
+    fn init(m: Self, mut out: Vec<N>) { for n in m.starts { out.push(N { n }) } }
+    fn actions(_m: Self, _s: N, mut out: Vec<Tick>) { out.push(Tick.Add) }
+    fn step(m: Self, s: N, _a: Tick) -> Option<N> {
+        if s.n < m.top { return .Some(N { n: s.n + 1 }) }
+        if m.back is .Some(n) { .Some(N { n }) } else { .None }
+    }
+    fn check(m: Self, s: N, mut broken: Vec<verify.FailureId>) {
+        if s.n == m.bad { broken.push(verify.FailureId.invariant("n", verify.FailureKind.Custom("n is never bad"))) }
+    }
+}
+
+impl verify.Temporal<N, Tick, Goal, NoLaw> for Count {
+    fn holds(m: Self, _p: Goal, s: N) -> bool { s.n == m.goal }
+    fn properties(_m: Self, mut props: Vec<verify.Property<Goal>>, mut _fair: Vec<verify.Fairness<NoLaw>>) { props.push(verify.Property.Eventually { pred: Goal.Done }) }
+}
+
+priv fn counter(move m: Count) -> verify.Spec<Count, N, Tick, verify.Exact<Count, N>> {
+    verify.spec<Count, N, Tick>(m)
+}
+
+/// Checks the rules, and looks for dead ends.
+priv fn run_of(move m: Count) -> Run<Count, N, Tick> fails { NotPlayable } {
+    record(counter(m), .{ name: "count", deadlock: true })?
+}
+
+/// Checks the rules. A dead end is no fault.
+priv fn rules_run(move m: Count) -> Run<Count, N, Tick> fails { NotPlayable } {
+    record(counter(m), .{ name: "count" })?
+}
+
+/// Checks the promise.
+priv fn live_run(move m: Count) -> Run<Count, N, Tick> fails { NotPlayable } {
+    record_promise(counter(m), .{ name: "count" })?
+}
+
+/// The kind that a verdict is refused with, or `played`.
+priv fn refusal(proof: verify.Proof<Tick>) -> str {
+    try {
+        let _run = replay<Count, N, Tick>(Count { starts: [0], top: 3, bad: 3 }, false, proof, { _, _, _, _ => Told { name: .None, sentence: .None } })?
+        "played"
+    } catch {
+        NotPlayable { kind, .. } => kind,
+    }
+}
+
+priv fn value(t: Track, step: u64, row: u64) -> str {
+    match t.steps[step].values[row] { .Some(v) => v.clone(), .None => "(no such part)" }
+}
+
+test "a rule broken in the starting state gives a run with no steps" {
+    let run = run_of(Count { starts: [4], top: 9, bad: 4 })?
+    assert run.verdict is .Broken { ending: .Rule, .. }
+    assert run.track.steps.len() == 1
+    assert value(run.track, 0, 0) == "4"
+    assert run.track.steps[0].broken.len() == 1
+    assert run.track.steps[0].broken[0] == "n: n is never bad"
+}
+
+test "with several starting states the run starts from the one that fails" {
+    let run = run_of(Count { starts: [20, 3, 7], top: 9, back: .Some(8), bad: 5 })?
+    assert run.track.steps.len() == 3
+    assert value(run.track, 0, 0) == "3"
+    assert value(run.track, 2, 0) == "5"
+    assert run.track.steps[0].sentence == "The run starts here, from starting state 2 of 3."
+}
+
+test "a state with no way out is Broken and Stuck" {
+    let run = run_of(Count { starts: [0], top: 2 })?
+    let .Broken { rule, ending, .. } = run.verdict else { assert false }
+    assert ending == Ending.Stuck
+    assert rule == "no way out"
+    assert value(run.track, run.track.steps.len() - 1, 0) == "2"
+}
+
+test "a loop keeps its way in and comes back to where it began" {
+    let run = live_run(Count { starts: [0], top: 5, back: .Some(2) })?
+    let .Broken { ending, .. } = run.verdict else { assert false }
+    let .Loop { from } = ending else { assert false }
+    let last = run.track.steps.len() - 1
+    assert from < last
+    assert value(run.track, from, 0) == value(run.track, last, 0)
+    assert last - from == 4
+}
+
+test "a liveness run that just stops is Stuck, not a loop" {
+    let run = live_run(Count { starts: [0], top: 2 })?
+    let .Broken { ending, .. } = run.verdict else { assert false }
+    assert ending == Ending.Stuck
+}
+
+test "a run of 120 steps keeps every step" {
+    let run = run_of(Count { starts: [0], top: 200, bad: 120 })?
+    assert run.track.steps.len() == 121
+    for i in 0..121 { assert value(run.track, i, 0) == "$i" }
+    assert run.track.steps[120].sentence == "add: n goes from 119 to 120."
+}
+
+test "a proof holds with the checker's own count" {
+    let run = run_of(Count { starts: [0], top: 6, back: .Some(0) })?
+    assert run.verdict == (Verdict.Holds { checked: 7, unit: "states", future: false })
+    assert run.track.steps.len() == 0
+}
+
+test "results that are neither a proof nor a playable run are errors that name the kind" {
+    let spec = counter(Count { starts: [0], top: 50 })
+    assert refusal(spec.try_explore(.{ name: "count", max_states: .Some(5) }).verdict) == "Bounded"
+    assert refusal(verify.Proof.Sampled { accepted: 10, rejected: 0, masked: 0 }) == "Sampled"
+    assert refusal(verify.Proof.Unknown { reason: verify.UnknownReason.NoTrials, detail: "none ran" }) == "Unknown"
+    let id = verify.FailureId.invariant("n", verify.FailureKind.Custom("n is never bad"))
+    assert refusal(verify.Proof.Violated { id, detail: "", witness: verify.Witness.Edge { steps: [Tick.Add] }, secondary: [] }) == "Edge"
+    let empty = counter(Count { starts: [], top: 1 })
+    assert refusal(empty.try_explore(.{ name: "count" }).verdict) == "InitNone"
+}
+
+test "a recorded random trial is an error that names Tape" {
+    let spec = move counter(Count { starts: [0], top: 9, bad: 1 })
+    let .Violated { id, detail, witness: .Tape { witness }, .. } = move spec.try_campaign(.{ name: "count" }) else { assert false }
+    let same: verify.Proof<Tick> = verify.Proof.Violated { id, detail, witness: verify.Witness.Tape { witness }, secondary: [] }
+    assert refusal(same) == "Tape"
+}
+
+test "a run that the model does not replay is an error, not a page" {
+    let id = verify.FailureId.invariant("n", verify.FailureKind.Custom("n is never bad"))
+    let short: verify.Proof<Tick> = verify.Proof.Violated { id, detail: "", witness: verify.Witness.Trace { steps: [Tick.Add] }, secondary: [] }
+    assert refusal(short) == "Mismatch"
+}
+
+test "on the fix a refused step keeps the state and the run goes on" {
+    let run = run_of(Count { starts: [0], top: 9, bad: 4 })?.on_fix("Stops at 2", rules_run(Count { starts: [0], top: 2 })?)?
+    let .Some(fix) = run.fix else { assert false }
+    assert fix.track.steps.len() == run.track.steps.len()
+    let refused: Vec<bool> = []
+    for s in fix.track.steps { refused.push(s.refused) }
+    assert refused == [false, false, false, true, true]
+    assert value(fix.track, 4, 0) == "2"
+    assert fix.track.steps[3].sentence == "add: refused. Nothing changes."
+}
+
+test "the fix starts from the same state, wherever its model lists it" {
+    let run = run_of(Count { starts: [0], top: 9, bad: 2 })?.on_fix("fix", rules_run(Count { starts: [7, 0], top: 1 })?)?
+    let .Some(fix) = run.fix else { assert false }
+    assert value(fix.track, 0, 0) == "0"
+}
+
+/// A state whose shape changes between steps.
+@derive(Eq, Hash, breakbeat.Parts)
+struct Shape { items: Vec<u64>, fixed: [u64; 2], maybe: Option<N> }
+
+@derive(Copy)
+struct Grow {}
+
+impl verify.Named<Tick> for Grow { fn action_name(_m: Self, _a: Tick) -> str { "grow" } }
+
+impl verify.Model<Shape, Tick> for Grow {
+    fn init(_m: Self, mut out: Vec<Shape>) { out.push(Shape { items: [], fixed: [1, 2], maybe: .None }) }
+    fn actions(_m: Self, _s: Shape, mut out: Vec<Tick>) { out.push(Tick.Add) }
+    fn step(_m: Self, s: Shape, _a: Tick) -> Option<Shape> {
+        .Some(Shape { items: [5], fixed: [1, s.fixed[1] + 1], maybe: .Some(N { n: 8 }) })
+    }
+    fn check(_m: Self, s: Shape, mut broken: Vec<verify.FailureId>) {
+        if s.items.len() > 0 { broken.push(verify.FailureId.invariant("g", verify.FailureKind.Custom("stays empty"))) }
+    }
+}
+
+test "a part that changes shape stays one row and loses nothing" {
+    let run = record(verify.spec<Grow, Shape, Tick>(Grow {}), .{ name: "grow" })?
+    assert run.track.names == ["items", "fixed[0]", "fixed[1]", "maybe"]
+    assert value(run.track, 0, 0) == "[]"
+    assert value(run.track, 1, 0) == "[5]"
+    assert value(run.track, 1, 2) == "3"
+    assert value(run.track, 0, 3) == "None"
+    assert value(run.track, 1, 3) == "{n: 8}"
+}
+
+priv const HOSTILE: str = "</script><b a='1'>&amp; \"q\" \\ é日本 <!--"
+
+@derive(Eq, Hash, breakbeat.Parts)
+struct Words { said: str }
+
+@derive(Copy)
+struct Loud {}
+
+impl verify.Named<Tick> for Loud { fn action_name(_m: Self, _a: Tick) -> str { HOSTILE.clone() } }
+
+impl verify.Model<Words, Tick> for Loud {
+    fn init(_m: Self, mut out: Vec<Words>) { out.push(Words { said: "" }) }
+    fn actions(_m: Self, _s: Words, mut out: Vec<Tick>) { out.push(Tick.Add) }
+    fn step(_m: Self, _s: Words, _a: Tick) -> Option<Words> { .Some(Words { said: HOSTILE.clone() }) }
+    fn check(_m: Self, s: Words, mut broken: Vec<verify.FailureId>) {
+        if s.said != "" { broken.push(verify.FailureId.invariant("w", verify.FailureKind.Custom(HOSTILE.clone()))) }
+    }
+}
+
+test "hostile names and values reach the page unchanged and cannot end the script" {
+    let run = record(verify.spec<Loud, Words, Tick>(Loud {}), .{ name: "loud" })?
+    assert value(run.track, 1, 0) == HOSTILE
+    let p = page(HOSTILE, HOSTILE)
+    p.add(HOSTILE, HOSTILE, run)
+    let html = p.html()
+    assert html.split("</script>").len() == 3
+    assert !html.contains("<b a=")
+    assert !html.contains("<!--")
+    // What the browser reads back is what the model said.
+    let data = html.split("id=\"data\">")[1].split("</script>")[0]
+    let back: PageData = std.json.decode(data)?
+    assert back.title == HOSTILE
+    assert back.designs[0].label == HOSTILE
+    assert back.designs[0].rule == "w: ${HOSTILE}"
+    assert back.designs[0].track.steps[1].action == HOSTILE
+    assert back.designs[0].track.steps[1].values[0] == .Some(HOSTILE)
+}
+
+/// Takes the same steps as `Count`, but states no rule: it has no `check`.
+@derive(Copy)
+struct NoRule { top: u64 }
+
+impl verify.Named<Tick> for NoRule { fn action_name(_m: Self, _a: Tick) -> str { "add" } }
+
+impl verify.Model<N, Tick> for NoRule {
+    fn init(_m: Self, mut out: Vec<N>) { out.push(N { n: 0 }) }
+    fn actions(_m: Self, _s: N, mut out: Vec<Tick>) { out.push(Tick.Add) }
+    fn step(m: Self, s: N, _a: Tick) -> Option<N> { if s.n < m.top { .Some(N { n: s.n + 1 }) } else { .None } }
+}
+
+/// The same steps again, in a state that has one more part, and has it first.
+@derive(Copy, Eq, Hash, breakbeat.Parts)
+struct NPlus { open: bool, n: u64 }
+
+@derive(Copy)
+struct PlusNoRule {}
+
+impl verify.Named<Tick> for PlusNoRule { fn action_name(_m: Self, _a: Tick) -> str { "add" } }
+
+impl verify.Model<NPlus, Tick> for PlusNoRule {
+    fn init(_m: Self, mut out: Vec<NPlus>) { out.push(NPlus { open: true, n: 0 }) }
+    fn actions(_m: Self, _s: NPlus, mut out: Vec<Tick>) { out.push(Tick.Add) }
+    fn step(_m: Self, s: NPlus, _a: Tick) -> Option<NPlus> { if s.n < 4 { .Some(NPlus { n: s.n + 1, ..s }) } else { .None } }
+}
+
+test "a second model that does not check the rule gets no all-clear for the same steps" {
+    let second = record(verify.spec<NoRule, N, Tick>(NoRule { top: 4 }), .{ name: "no rule" })?
+    let f = told(run_of(Count { starts: [0], top: 9, bad: 4 })?.on_fix("second", second)?)
+    assert f.track.steps[4].values == [.Some("4")]
+    assert !f.says.contains("never broken")
+    assert f.tone == "open"
+    assert f.result == "no step refused, same values at the end"
+    assert f.says == "The rows of the failing run end with the same values here, and this design\u{2019}s own rules find nothing wrong with them. So the two designs do not check the same rule, or they differ in a value that the failing run does not show. The checker tried the whole design (5 states), not only these steps, and found no broken rule. A state is one combination of the values in the rows."
+}
+
+test "one more row in the second design does not hide that the others end with the same values" {
+    let second = record(verify.spec<PlusNoRule, NPlus, Tick>(PlusNoRule {}), .{ name: "no rule" })?
+    let f = told(run_of(Count { starts: [0], top: 9, bad: 4 })?.on_fix("second", second)?)
+    assert f.track.names == ["open", "n"]
+    assert f.tone == "open"
+    assert f.says.contains("end with the same values here")
+}
+
+test "a second model with no rule that ends with other values is only called what the checker found" {
+    let second = record(verify.spec<NoRule, N, Tick>(NoRule { top: 3 }), .{ name: "no rule" })?
+    let f = told(run_of(Count { starts: [0], top: 9, bad: 4 })?.on_fix("second", second)?)
+    assert f.result == "step 4 refused, no rule broken"
+    assert f.says == "The checker tried the whole design (4 states), not only these steps, and found no broken rule. A state is one combination of the values in the rows."
+}
+
+/// The line about a second design that holds, next to a run that breaks a rule.
+priv fn rule_line(checked: u64, unit: str) -> str fails { NotPlayable } {
+    let p = page("t", "")
+    p.add("the failing design", "", run_of(Count { starts: [0], top: 9, bad: 4 })?)
+    proof_words(p.data.designs[0], Verdict.Holds { checked, unit: unit.clone(), future: false }).says
+}
+
+/// The comparison in words.
+priv fn told(run: Run<Count, N, Tick>) -> FixData {
+    let p = page("t", "")
+    p.add("the failing design", "", run)
+    let .Some(f) = p.data.designs[0].fix else { assert false }
+    f.clone()
+}
+
+test "the claim is about the design that the second track plays, whatever the page calls it" {
+    // The second design breaks one step after the failing run ends, so its track looks fine.
+    let run = run_of(Count { starts: [0], top: 9, bad: 4 })?.on_fix("second", run_of(Count { starts: [0], top: 9, bad: 5 })?)?
+    let p = page("t", "")
+    p.add("the failing design", "", run)
+    // Another design has the same label and a proof.
+    p.add("second", "", run_of(Count { starts: [0], top: 6, back: .Some(0) })?)
+    // Only a proof gives these words.
+    assert !p.html().contains("not only these steps")
+    let f = told(run)
+    assert f.tone == "bad"
+    assert f.says == "The checker broke this design too: n: n is never bad."
+}
+
+test "rule: the same failing design gets no all-clear" {
+    let run = run_of(Count { starts: [0], top: 9, bad: 4 })?.on_fix("second", run_of(Count { starts: [0], top: 9, bad: 4 })?)?
+    let f = told(run)
+    assert f.tone == "bad"
+    assert f.result == "broken too"
+}
+
+test "dead end: the same failing design gets no all-clear" {
+    let run = run_of(Count { starts: [0], top: 2 })?.on_fix("second", run_of(Count { starts: [0], top: 2 })?)?
+    let f = told(run)
+    assert f.tone == "bad"
+    assert f.result == "stuck here too"
+}
+
+test "loop: the same failing design gets no all-clear" {
+    let bad = Count { starts: [0], top: 5, back: .Some(2) }
+    let f = told(live_run(bad.clone())?.on_fix("second", live_run(bad.clone())?)?)
+    assert f.tone == "bad"
+    assert f.result == "all 6 steps are possible here too"
+    assert f.says == "Inside the loop, this design allows no action that the failing design does not allow. These steps alone do not show whether this design keeps the promise. The checker broke this design too: count: it never happens."
+}
+
+test "a dead end that the second design avoids says how it goes on, and what the proof leaves open" {
+    let f = told(run_of(Count { starts: [0], top: 2 })?.on_fix("second", run_of(Count { starts: [0], top: 2, back: .Some(0) })?)?)
+    assert f.tone == "open"
+    assert f.result == "not stuck after these steps"
+    assert f.says == "After these steps, this design can still go on: \u{201c}add\u{201d}. The checker tried the whole design (3 states), not only these steps, and found no broken rule. A state is one combination of the values in the rows. The proof does not record whether the checker looked for dead ends."
+}
+
+test "a proof of the rules is no proof of a promise" {
+    let bad = Count { starts: [0], top: 5, back: .Some(2) }
+    let f = told(live_run(bad.clone())?.on_fix("second", rules_run(Count { starts: [0], top: 99 })?)?)
+    assert f.tone == "open"
+    assert f.says.contains("a proof for this design, but not for this promise")
+    let g = told(live_run(bad.clone())?.on_fix("second", live_run(Count { starts: [0], top: 99 })?)?)
+    assert g.tone == "good"
+    assert g.says.contains("The checker tried the whole design (100 states), not only these steps, and found no broken promise in any run that the model counts as fair. A state is one combination of the values in the rows.")
+    let h = told(run_of(Count { starts: [0], top: 9, bad: 4 })?.on_fix("second", live_run(Count { starts: [0], top: 99 })?)?)
+    assert h.tone == "open"
+    assert h.says.contains("a proof for this design, but not for this rule")
+}
+
+test "a promise that breaks where the run stops is not called stuck on a design that may stop there" {
+    let bad = Count { starts: [0], top: 2 }
+    // This design stops at the same place, and its promise is kept there.
+    let f = told(live_run(bad.clone())?.on_fix("second", live_run(Count { starts: [0], top: 2, goal: 2 })?)?)
+    assert f.tone == "good"
+    assert f.says.contains("no action is possible in this design either. These steps alone do not show")
+    assert told(live_run(bad.clone())?.on_fix("second", live_run(bad.clone())?)?).tone == "bad"
+}
+
+test "a rule run on a fix says which steps were refused, and what the checker found" {
+    let f = told(run_of(Count { starts: [0], top: 9, bad: 4 })?.on_fix("second", rules_run(Count { starts: [0], top: 2 })?)?)
+    assert f.result == "steps 3 and 4 refused, no rule broken"
+    assert f.tone == "good"
+    assert f.says == "The checker tried the whole design (3 states), not only these steps, and found no broken rule. A state is one combination of the values in the rows."
+}
+
+test "the line about a second design that holds is true for each unit, and for one" {
+    assert rule_line(1, "states")? == "The checker tried the whole design (1 state), not only these steps, and found no broken rule. A state is one combination of the values in the rows."
+    assert rule_line(2315, "groups of equivalent states")? == "The checker tried the whole design (2,315 groups of equivalent states), not only these steps, and found no broken rule. A state is one combination of the values in the rows. The checker tries one state for each group."
+    assert rule_line(1, "groups of equivalent states")?.contains("(1 group of equivalent states)")
+    // That search looks at recorded calls, so the line does not claim the whole design.
+    assert rule_line(9, "search positions")? == "The checker searched all the recorded calls (9 search positions), not only these steps, and found no broken rule. A search position is a state, with the calls put in order so far."
+    assert rule_line(1, "search positions")?.contains("(1 search position)")
+}
+
+test "a page links to its maker, and shows the checker's own line only in the data" {
+    let run = run_of(Count { starts: [0], top: 9, bad: 1 })?
+    let .Broken { detail, .. } = run.verdict else { assert false }
+    let p = page("t", "")
+    p.add("the failing design", "", run)
+    let html = p.html()
+    assert detail != ""
+    assert html.split(detail).len() == 2
+    assert html.contains("<a href=\"${HOME_URL}\" target=\"_blank\" rel=\"noopener\">Made with ${DISPLAY_NAME}</a>")
+}
+
+test "a second design that the checker cannot finish gives no page" {
+    let kind = try {
+        let _run = record(counter(Count { starts: [0], top: 50 }), .{ name: "count", max_states: .Some(5) })?
+        "played"
+    } catch { NotPlayable { kind, .. } => kind }
+    assert kind == "Bounded"
+    let promise = try {
+        let _run: Run<Count, N, Tick> = record_promise(counter(Count { starts: [0], top: 50 }), .{ name: "count", max_states: .Some(5) })?
+        "played"
+    } catch { NotPlayable { kind, .. } => kind }
+    assert promise == "Bounded"
+}
+
+/// 0 -> 1 -> 0 forever, and `free` also lets it leave from 1.
+@derive(Copy)
+struct Ring { free: bool }
+
+@derive(Copy, Eq)
+enum Move { Around, Leave }
+
+impl verify.Named<Move> for Ring {
+    fn action_name(_m: Self, a: Move) -> str { if a == Move.Around { "around" } else { "leave" } }
+}
+
+impl verify.Model<N, Move> for Ring {
+    fn init(_m: Self, mut out: Vec<N>) { out.push(N { n: 0 }) }
+    fn actions(_m: Self, _s: N, mut out: Vec<Move>) {
+        out.push(Move.Around)
+        out.push(Move.Leave)
+    }
+    fn step(m: Self, s: N, a: Move) -> Option<N> {
+        if a == Move.Around { return if s.n < 2 { .Some(N { n: 1 - s.n }) } else { .Some(s) } }
+        if m.free && s.n == 1 { .Some(N { n: 99 }) } else { .None }
+    }
+}
+
+impl verify.Temporal<N, Move, Goal, NoLaw> for Ring {
+    fn holds(_m: Self, _p: Goal, s: N) -> bool { s.n == 99 }
+    fn properties(_m: Self, mut props: Vec<verify.Property<Goal>>, mut _fair: Vec<verify.Fairness<NoLaw>>) { props.push(verify.Property.Eventually { pred: Goal.Done }) }
+}
+
+test "a loop names the action that only the second design allows, and where" {
+    let bad = record_promise(verify.spec<Ring, N, Move>(Ring { free: false }), .{ name: "ring" })?
+    let run = bad.on_fix("second", record_promise(verify.spec<Ring, N, Move>(Ring { free: true }), .{ name: "ring" })?)?
+    let .Some(fix) = run.fix else { assert false }
+    assert fix.extra.len() == 1
+    assert fix.extra[0].action == "leave"
+    assert fix.extra[0].after == [1]
+    assert extra_words([ExtraData { action: "leave", after: [1] }], 0, 2) == "Inside the loop, this design also allows \u{201c}leave\u{201d} (after step 1). The failing design does not."
+}
+
+/// Two switches that look alike. `start` is on the right, so folding merges only the starting state.
+@derive(Copy)
+struct Pair { moves: bool }
+
+@derive(Copy, Eq, Hash, breakbeat.Parts)
+struct Two { left: bool, right: bool }
+
+impl verify.Named<Tick> for Pair { fn action_name(_m: Self, _a: Tick) -> str { "flip" } }
+
+impl verify.Symmetric<Two> for Pair {
+    fn canonical(_m: Self, s: Two) -> Two { if s.right && !s.left { Two { left: true, right: false } } else { s } }
+}
+
+impl verify.Model<Two, Tick> for Pair {
+    fn init(m: Self, mut out: Vec<Two>) {
+        out.push(Two { left: true, right: false })
+        out.push(Two { left: false, right: true })
+    }
+    fn actions(m: Self, _s: Two, mut out: Vec<Tick>) { if m.moves { out.push(Tick.Add) } }
+    fn step(m: Self, s: Two, _a: Tick) -> Option<Two> { if m.moves { .Some(Two { left: s.right, right: s.left }) } else { .None } }
+}
+
+test "a folded proof counts groups, also when only a starting state was merged" {
+    assert record(verify.spec<Pair, Two, Tick>(Pair { moves: true }), .{ name: "pair" })?.verdict == (Verdict.Holds { checked: 2, unit: "states", future: false })
+    let groups = Verdict.Holds { checked: 1, unit: "groups of equivalent states", future: false }
+    let folded = verify.spec<Pair, Two, Tick>(Pair { moves: true }).fold()
+    let proof = folded.try_explore(.{ name: "pair" }).verdict
+    // The verdict says so by itself when steps were merged.
+    assert replay<Pair, Two, Tick>(Pair { moves: true }, false, proof, { _, _, _, _ => Told { name: .None, sentence: .None } })?.verdict == groups
+    assert record(folded, .{ name: "pair" })?.verdict == groups
+    let still = verify.spec<Pair, Two, Tick>(Pair { moves: false }).fold()
+    let quiet = still.try_explore(.{ name: "pair" }).verdict
+    assert quiet is .Proved { stats: .Graph { folded: 0, .. } }
+    assert record(still, .{ name: "pair" })?.verdict == groups
+}
+
+test "the text of a run has a line for each step, with every part" {
+    let run = run_of(Count { starts: [0], top: 9, bad: 1 })?.on_fix("second", rules_run(Count { starts: [0], top: 0 })?)?
+    assert run.track.text() == "0. start: n=0\n1. add: n=1 [breaks n: n is never bad]\n"
+    let .Some(fix) = run.fix else { assert false }
+    assert fix.track.text() == "0. start: n=0\n1. add (refused): n=0\n"
+}
+
+test "counts read the same in every place" {
+    assert with_commas(999) == "999"
+    assert with_commas(1007) == "1,007"
+    assert with_commas(1234056) == "1,234,056"
+}
