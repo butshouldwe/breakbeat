@@ -1,0 +1,47 @@
+name: CodSpeed
+
+# Measures the programs in codspeed.yml, and only reports. No other job needs this one, and it is not a
+# required check, so a slower result or an error here cannot block a merge.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # CodSpeed starts this one for its first measurements.
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: codspeed-${{ github.ref }}
+  # Each push to `main` keeps its measurement, because pull requests are compared with it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  codspeed:
+    name: CodSpeed (report only)
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # CodSpeed knows the run by it, so there is no secret
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/blood # zizmor: ignore[self-repository] actionlint does not know `$/` yet
+
+      # With symbols, the report can name the functions.
+      - name: Build the programs
+        run: |
+          mkdir -p bench
+          for program in last_seat two_workers airlock leak; do
+            blood build --release --symbols "$program.main" -o "bench/$program"
+          done
+
+      # Without `run`, the action measures the commands in codspeed.yml.
+      - uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
+        with:
+          mode: simulation

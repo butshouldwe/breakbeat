@@ -35,6 +35,16 @@ page or `docs/last_seat.html`, also run `python3 checks/front.py`, which measure
 browsers. `python3 checks/preview.py` makes `docs/preview.png` again, the picture for link previews and
 the README. CI runs neither.
 
+`checks/scan.sh` is the scan for secrets and private names, described below. If you change it, also run
+`sh checks/scan_tests.sh`, as CI does. It downloads the scanners.
+
+## The scans of a pull request
+
+Two scans look for secrets and private names. One reads each commit in the history of your branch: the
+message, the file names and the content, also what a later commit deletes. The other reads the title, the
+description, the comments and the reviews. A failure never prints what it found, so if you cannot tell what
+is wrong, ask in the pull request, and a maintainer will help.
+
 ## Rules
 
 - New behaviour comes with a test. A bug fix comes with a test that fails on the old code. Say in the

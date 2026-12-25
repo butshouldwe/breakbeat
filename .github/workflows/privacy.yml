@@ -1,0 +1,41 @@
+name: Privacy
+
+# Scans the whole history of a pull request, and of `main`, for secrets and private names.
+# The job gets a secret, so no file of the change is checked out or run here. The commit goes into a
+# bare repository, and checks/scan.sh comes from the same commit as this workflow. For a pull request,
+# that is a commit of `main`. ci.yml tests a change to checks/scan.sh before the merge.
+
+on:
+  # Pull requests from forks need the scan too, and `pull_request` gives them no secret.
+  pull_request_target: # zizmor: ignore[dangerous-triggers] the job only reads the commit, and runs nothing of it
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: privacy-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Privacy scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Get the scanners
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/$GITHUB_REPOSITORY/contents/checks/scan.sh?ref=$GITHUB_WORKFLOW_SHA" > "$RUNNER_TEMP/scan.sh"
+          sh "$RUNNER_TEMP/scan.sh" get "$RUNNER_TEMP/tools"
+
+      - name: Scan the commit and its history
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PRIVACY_PATTERNS: ${{ secrets.PRIVACY_PATTERNS }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: sh "$RUNNER_TEMP/scan.sh" commits "$RUNNER_TEMP/tools" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$COMMIT"

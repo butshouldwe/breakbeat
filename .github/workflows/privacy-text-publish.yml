@@ -1,0 +1,120 @@
+name: Privacy text publish
+
+# Scans the title, the body, the comments and the reviews of a pull request or an issue after each change.
+# The result for a pull request is the status "Privacy text (thread)" on its last commit.
+# The job gets a secret, so it runs only files of `main`, and takes nothing from the run that started it.
+
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created, edited]
+  pull_request_target: # zizmor: ignore[dangerous-triggers] the job reads text through the API, and runs nothing of the change
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  workflow_run: # zizmor: ignore[dangerous-triggers] the job takes only a number from that run, and no file
+    workflows: ['Privacy text']
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Privacy text scan
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.event == 'pull_request_review' ||
+      github.event.workflow_run.event == 'pull_request_review_comment'
+    # Pull requests can share their last commit, and so this status. So one run at a time looks, scans and
+    # writes, and each of the others waits for its turn.
+    concurrency:
+      group: privacy-text-publisher
+      queue: max
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    timeout-minutes: 5
+    steps:
+      - name: Resolve the thread and mark the status pending
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          THREAD: ${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
+          IS_PR: ${{ github.event_name == 'pull_request_target' || github.event.issue.pull_request.url != '' || github.event_name == 'workflow_run' }}
+          RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import json
+          import os
+          import re
+          import time
+          import urllib.request
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          api = f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{repo}"
+          headers = {"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
+                     "Accept": "application/vnd.github+json",
+                     "Content-Type": "application/json"}
+
+          def request(path, fields=None):
+              data = json.dumps(fields).encode() if fields is not None else None
+              req = urllib.request.Request(api + path, data=data, headers=headers)
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(req, timeout=20) as response:
+                          return json.load(response) if data is None else None
+                  except (OSError, ValueError) as exc:
+                      if attempt == 2:
+                          raise SystemExit(f"GitHub request failed ({type(exc).__name__})") from None
+                      time.sleep(2)
+
+          number = os.environ["THREAD"]
+          head = os.environ["EVENT_HEAD"]
+          if os.environ["IS_PR"] == "true":
+              if not head:
+                  if re.fullmatch(r"[1-9][0-9]*", number):
+                      head = request(f"/pulls/{number}")["head"]["sha"]
+                  elif not number and re.fullmatch(r"[0-9a-f]{40}", os.environ["RUN_HEAD"]):
+                      # From a fork, the run names no pull request. Its last commit finds one.
+                      page = 1
+                      while True:
+                          items = request(f"/pulls?state=open&per_page=100&page={page}")
+                          match = next((pr for pr in items if pr["head"]["sha"] == os.environ["RUN_HEAD"]), None)
+                          if match is not None:
+                              number, head = str(match["number"]), match["head"]["sha"]
+                              break
+                          if len(items) < 100:
+                              break
+                          page += 1
+              if not re.fullmatch(r"[0-9a-f]{40}", head) or not re.fullmatch(r"[1-9][0-9]*", number):
+                  raise SystemExit("Could not identify the pull request and head for this event.")
+              request(f"/statuses/{head}", {
+                  "context": "Privacy text (thread)",
+                  "state": "pending",
+                  "description": "Scanning pull request text.",
+                  "target_url": f"https://github.com/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
+              })
+          elif head or not re.fullmatch(r"[1-9][0-9]*", number):
+              raise SystemExit("Could not identify the issue for this event.")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
+              output.write(f"THREAD={number}\nPENDING_HEAD={head}\n")
+          PY
+
+      - name: Get the scanners
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/$GITHUB_REPOSITORY/contents/checks/scan.sh?ref=$GITHUB_WORKFLOW_SHA" > "$RUNNER_TEMP/scan.sh"
+          sh "$RUNNER_TEMP/scan.sh" get "$RUNNER_TEMP/tools"
+
+      - name: Scan the text and set the status
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PRIVACY_PATTERNS: ${{ secrets.PRIVACY_PATTERNS }}
+        run: sh "$RUNNER_TEMP/scan.sh" text "$RUNNER_TEMP/tools" "$THREAD" "$PENDING_HEAD"
