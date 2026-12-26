@@ -3,7 +3,8 @@
 #   - each <pre data-readme="LINE"> is the whole code block that follows LINE in README.md;
 #   - the two <pre data-excerpt>, the model and the main, are together the whole of last_seat/main.blood;
 #   - each other <code> is in README.md, and the colours are those of breakbeat/theme.blood;
-#   - the version is the version of the package, and the tested version of Blood is the one in README.md.
+#   - the version is the version of the package, and the tested version of Blood is the one in README.md;
+#   - the tag to install, and the link to it, are those of that version.
 # It needs only a shell and awk.
 set -eu
 cd "$(dirname "$0")/.."
@@ -60,4 +61,6 @@ page=$(tested "$PAGE")
 readme=$(tested README.md)
 [ "$page" = "$readme" ] || fail "$PAGE says \"$page\", and README.md says \"$readme\""
 case $page in "Breakbeat $version is "*) ;; *) fail "$PAGE and README.md must name version $version" ;; esac
+tag="from the <a href=\"https://github.com/butshouldwe/breakbeat/tree/v$version\">tag v$version</a>."
+grep -qF "$tag" "$PAGE" || fail "$PAGE must say this, with the link: $tag"
 echo "$PAGE: the commands, the code, the colours and the versions are the same"

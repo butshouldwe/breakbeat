@@ -21,34 +21,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check for Clang 16 or newer
-        run: |
-          version=$(clang -dumpversion 2>/dev/null) || version=none
-          major=${version%%.*}
-          case $major in *[!0-9]*) major=0 ;; esac
-          if [ "$major" -lt 16 ]; then
-            echo "::error::Blood needs Clang 16 or newer. This runner has: $version"
-            exit 1
-          fi
-          echo "Clang $version"
-
-      # The checksum comes from the same release as the file. It finds a broken download, not a bad release.
-      - name: Install the newest Blood
-        run: |
-          releases=https://github.com/anomalyco/blood/releases
-          latest=$(curl -fsSL --retry 3 -o /dev/null -w '%{url_effective}' "$releases/latest")
-          tag=${latest##*/}
-          file=blood-${tag#v}-linux-x86_64.tar.gz
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -O "$releases/download/$tag/$file" -O "$releases/download/$tag/SHA256SUMS.txt"
-          sha256sum --check --strict --ignore-missing SHA256SUMS.txt
-          mkdir blood
-          tar -xzf "$file" -C blood
-          blood/blood --version
-          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-
-      - name: Get the packages
-        run: blood pkg update
+      - uses: ./.github/actions/blood # zizmor: ignore[self-repository] actionlint does not know `$/` yet
 
       - name: Check, test, lint and build the pages
         run: sh build.sh
@@ -63,3 +36,15 @@ jobs:
 
       - name: Run the commands of the README
         run: sh checks/readme.sh
+
+  # privacy.yml runs checks/scan.sh from `main`. So a change to it is tested here, with a made-up name and key.
+  scan-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the scan for secrets and private names
+        run: sh checks/scan_tests.sh

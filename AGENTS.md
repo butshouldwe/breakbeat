@@ -16,8 +16,8 @@ does not repeat them.
 - `last_seat/`: the model of the README's first page.
 - `examples/`: three more models, each with a test.
 - `docs/`: the front page, `index.html`, and the four pages that `build.sh` writes.
-- `checks/`: the scripts that compare the README and the front page with the code, and the browser
-  checks.
+- `checks/`: the scripts that compare the README and the front page with the code, the browser checks, and
+  the scan for secrets and private names.
 - `workspace.blood` lists the packages, and pins no version of Blood. `package.lock` pins `verify`.
 
 ## Commands

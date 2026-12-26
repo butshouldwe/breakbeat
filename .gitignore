@@ -4,3 +4,7 @@ shots/
 checks/__pycache__/
 # A home folder for a build in a container.
 home/
+# What codspeed.yml builds and writes.
+/bench/
+/last_seat.html
+/leak.html

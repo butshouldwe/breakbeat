@@ -1,0 +1,7 @@
+# actionlint has no comment that silences one line, so the exceptions are here.
+paths:
+  .github/workflows/privacy-text-publish.yml:
+    ignore:
+      # GitHub has `queue: max`, and actionlint does not know it yet. Without it, a waiting scan is cancelled
+      # when another one comes, and the status of its commit stays "pending".
+      - 'unexpected key "queue" for "concurrency" section'

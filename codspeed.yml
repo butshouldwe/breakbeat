@@ -1,0 +1,14 @@
+$schema: https://raw.githubusercontent.com/CodSpeedHQ/codspeed/refs/heads/main/schemas/codspeed.schema.json
+
+# The four programs that write the pages in docs/. Each one checks its model, and writes its page.
+# .github/workflows/codspeed.yml builds them into bench/, which git ignores. Two of them have a fixed name for
+# their page, and write it to the folder that they run in.
+benchmarks:
+  - name: last_seat
+    exec: ./bench/last_seat
+  - name: two_workers
+    exec: ./bench/two_workers bench/two-workers.html
+  - name: airlock
+    exec: ./bench/airlock bench/airlock.html
+  - name: leak
+    exec: ./bench/leak

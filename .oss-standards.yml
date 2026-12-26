@@ -1,19 +1,52 @@
 types:
   - code
 
+landing: https://butshouldwe.com/breakbeat/
+
+quickstart:
+  workflow: ci.yml
+  job: check
+
+agents:
+  account: butshouldwe-agents
+
 gate_files:
+  - .github/actions/blood/action.yml
   - .github/workflows/ci.yml
+  - .github/workflows/codspeed.yml
+  - .github/workflows/privacy-text-publish.yml
+  - .github/workflows/privacy-text.yml
+  - .github/workflows/privacy.yml
+  - .github/workflows/scorecard.yml
+  - .oss-standards.yml
   - build.sh
   - checks/
+  - codspeed.yml
   - workspace.blood
   - package.lock
   - breakbeat/parts_tests.blood
   - breakbeat/record_tests.blood
+  - breakbeat/truth_tests.blood
   - examples/airlock/airlock_tests.blood
   - examples/leak/leak_tests.blood
   - examples/two_workers/two_workers_tests.blood
 
-exemptions: []
+fixtures:
+  - path: docs/preview.png
+    reason: The picture for link previews and the README. checks/preview.py makes it.
+
+perf:
+  blocking: false
+
+exemptions:
+  - rule: DEPS-OSV-SCAN-CI
+    reason: >-
+      OSV has no Blood ecosystem, and osv-scanner does not read Blood's package.lock, so a scan has
+      nothing to check. CI tests the newest Blood release each day.
+  - rule: CI-TESTS-RUN
+    reason: >-
+      Only for the test folder. Blood keeps tests next to the code, in `*_tests.blood`. CI runs all of
+      them on each pull request.
 
 release:
   tag_format: "v<version>"
