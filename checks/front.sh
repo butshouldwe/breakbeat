@@ -56,7 +56,10 @@ awk '/^"##/ { exit } on { print } /r##"/ { on = 1 }' breakbeat/theme.blood > "$w
 within "$work/theme" "$PAGE" || fail "the colours and fonts in $PAGE differ from breakbeat/theme.blood"
 
 version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' breakbeat/package.blood)
-tested() { grep -o "Breakbeat [^ ]* is tested on Blood v[0-9.]*[0-9]" "$1" || fail "$1 does not say which version of Blood is tested"; }
+tested() {
+    grep -o "Breakbeat [^ ]* is tested on Blood v[0-9.]*[0-9], on Linux only" "$1" ||
+        fail "$1 must name the tested version of Blood and say ', on Linux only'"
+}
 page=$(tested "$PAGE")
 readme=$(tested README.md)
 [ "$page" = "$readme" ] || fail "$PAGE says \"$page\", and README.md says \"$readme\""

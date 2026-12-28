@@ -109,7 +109,7 @@ h2 { font-size: 1.625rem; line-height: 1.15; }
 .body > * + * { margin-top: 18px; }
 .steps { padding-left: 1.5em; }
 .steps li + li { margin-top: 18px; }
-.steps li p { margin-top: 10px; }
+.steps li p, .steps li details { margin-top: 10px; }
 .steps li::marker { font-weight: 700; }
 pre { display: grid; margin-top: 10px; padding: 14px 16px; border-radius: 8px; background: var(--panel); line-height: 1.6; white-space: pre-wrap; }
 /* A line that wraps stays apart from the next line. */
@@ -247,7 +247,7 @@ footer.wrap { padding-top: 40px; padding-bottom: 48px; color: var(--soft); }
 <span>    }</span>
 <span>}</span>
 </pre></details>
-<p><strong>You have a model in Blood?</strong> Follow these steps. You need the newest <a href="https://github.com/anomalyco/blood">Blood</a>, Git, and Clang 16 or newer. <code>blood --version</code> shows the version that you have, and <code>blood update</code> gets the newest one.</p>
+<p><strong>You have a model in Blood?</strong> Follow these steps. You need the newest <a href="https://github.com/anomalyco/blood">Blood</a>, Git, and Clang 16 or newer. <code>blood --version</code> shows the version that you have, and <code>blood update</code> gets the newest one. On Windows, run Blood's installer again instead. If Blood says that <code>package.blood</code> pins an older version, delete the <code>toolchain</code> line in that file.</p>
 <ol class="steps">
 <li>In the folder of your package, run these commands. Skip the last one if the package already has <code>verify</code>, which is Blood's checker.
 <pre data-readme="## Add it to a model that you have"><span>blood pkg add github:butshouldwe/breakbeat@v0.1.0 <span class="whole">--path breakbeat</span></span>
@@ -292,7 +292,7 @@ footer.wrap { padding-top: 40px; padding-bottom: 48px; color: var(--soft); }
 <ul class="body facts">
 <li>Breakbeat plays what the checker found in a model. It does not check your real code.</li>
 <li>Breakbeat is source only: you install it from the <a href="https://github.com/butshouldwe/breakbeat/tree/v0.1.0">tag v0.1.0</a>.</li>
-<li>Breakbeat 0.1.0 is tested on Blood v0.0.23, and CI runs the same checks on the newest release each day.</li>
+<li>Breakbeat 0.1.0 is tested on Blood v0.0.26, on Linux only. We have not tried it on macOS or Windows yet. CI runs the same checks on the newest release each day.</li>
 <li>Blood is pre-alpha, so a later release can break Breakbeat.</li>
 <li>Breakbeat is not part of the Blood project.</li>
 </ul>

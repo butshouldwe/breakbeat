@@ -10,7 +10,8 @@ it to one concern. A maintainer reviews and merges it.
 ## Before you open a pull request
 
 You need the newest Blood, Git, and Clang 16 or newer. `blood --version` shows the version that you have,
-and `blood update` gets the newest one. Commit your change, then run the same checks as CI:
+and `blood update` gets the newest one. On Windows, run Blood's installer again instead.
+Commit your change, then run the same checks as CI:
 
 ```sh
 blood pkg update
