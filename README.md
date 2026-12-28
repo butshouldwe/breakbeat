@@ -15,7 +15,8 @@ by step.
   broken rule or promise.
 - Each run can also be read as text, with the checker's own line.
 
-Breakbeat 0.1.0 is tested on Blood v0.0.23, and CI runs the same checks on the newest release each day.
+Breakbeat 0.1.0 is tested on Blood v0.0.26, on Linux only. We have not tried it on macOS
+or Windows yet. CI runs the same checks on the newest release each day.
 Blood is pre-alpha, so a later release can break this package.
 Breakbeat uses only the standard library and `verify`.
 
@@ -27,7 +28,7 @@ Breakbeat is maintained, and it is pre-1.0, so a new version can change how you 
 This example starts with an empty folder and ends with a page. Two buyers look at the last free
 seat, and both pay for it. You need the newest [Blood](https://github.com/anomalyco/blood), Git, and
 Clang 16 or newer. `blood --version` shows the version that you have, and `blood update` gets the newest
-one.
+one. On Windows, run Blood's installer again instead.
 
 **1. Make a package, and add Breakbeat.**
 
@@ -144,7 +145,9 @@ in an empty folder, and fails if the page differs from the one in this repositor
 No model yet? Start with [Your first page](#your-first-page). If you have a model:
 
 1. Get the newest Blood: `blood --version` shows the version that you have, and `blood update` gets the
-   newest one. Then run these commands in the folder of your package. Skip the last one if the package
+   newest one. On Windows, run Blood's installer again instead. If Blood says that
+   `package.blood` pins an older version, delete the `toolchain` line in that file.
+   Then run these commands in the folder of your package. Skip the last one if the package
    already has `verify`, in `deps` or in `test_deps`.
 
    ```sh
