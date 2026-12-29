@@ -1,5 +1,7 @@
 # Breakbeat
 
+[![BloodPkg](https://bloodpkg.org/badge/butshouldwe/breakbeat.svg)](https://bloodpkg.org/pkg/butshouldwe/breakbeat/)
+
 Blood's `verify` package walks every state of a model and finds a run that breaks a rule. It
 reports that run as text. Breakbeat turns the same result into one web page that plays the run step
 by step.
