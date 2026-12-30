@@ -2,7 +2,7 @@
 Also: the link in the footer, the text of the run, the line about keys on a device with touch, the label
 of the designs, and what is on the screen after each press.
 
-Needs Playwright for Python. Run it from the repository, after build.sh:
+Needs Playwright for Python. Run it after build.sh:
     python3 checks/pages.py [--shots] [PAGE.html ...]
 --shots also writes a picture of each run to shots/, which git ignores.
 """
@@ -136,7 +136,11 @@ def main():
         shots = Path(__file__).resolve().parent.parent / "shots"
         shots.mkdir(parents=True, exist_ok=True)
         args = args[1:]
-    pages = [Path(a) for a in args] or sorted(p for p in Path("docs").glob("*.html") if p.name != "index.html")
+    docs = Path(__file__).resolve().parent.parent / "docs"
+    pages = [Path(a) for a in args] or sorted(p for p in docs.glob("*.html") if p.name != "index.html")
+    if not pages:
+        print(f"No run pages found in {docs}. Run build.sh first.", file=sys.stderr)
+        return 1
     bad = steps = 0
     with sync_playwright() as pw:
         for engine in (pw.chromium, pw.webkit):
@@ -193,6 +197,9 @@ def main():
                         print("   ", n)
                     tab.close()
             browser.close()
+    if not steps:
+        print("No steps measured.", file=sys.stderr)
+        return 1
     print(f"{steps} steps measured, {bad} problems")
     return 1 if bad else 0
 
